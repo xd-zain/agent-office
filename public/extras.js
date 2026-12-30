@@ -161,7 +161,7 @@ export class Extras {
     this.kit.room.update(workers, this.camera);
     this.clock += dt; this.gust *= Math.exp(-dt * 1.1);
     const list = [...workers.values()];
-    this.sculpt(list.filter(w => !w.robot && w.data.status === 'working').length);
+    this.sculpt(list.filter(w => !w.robot && !w.helper && w.data.status === 'working').length);
     if (!calm) this.art.rotation.y += dt * 0.25;
     const night = this.kit.night; this.shade.emissiveIntensity = night ? 3.2 : 0.25; this.globeMat.emissiveIntensity = night ? 3 : 0;
     this.kit.wind.value = calm ? 0 : 1 + this.gust * 3;

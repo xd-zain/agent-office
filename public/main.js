@@ -22,6 +22,7 @@ try {
   }
   world = new World($('stage'), $('tags'), id => select(id === selected ? null : id), kit, parts,
     () => problem(`“${level === 'cinema' ? 'Cinema' : 'Real'}” is heavy for this computer. For smoother movement, choose ${level === 'cinema' ? 'Real or Smooth' : 'Smooth'} under Graphics.`));
+  if (kit) { $('summary').textContent = 'Preparing the office. The first time takes a little longer…'; await world.prepare(); }
 } catch (e) {
   console.error(e);
   problem('The 3D view could not start on this computer. The list on the left still works. Turning on graphics acceleration in the browser settings usually fixes it.');

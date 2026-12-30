@@ -31,7 +31,7 @@ This is an unofficial project, not made or endorsed by Anthropic.
 | Web room | Browsing and web search |
 | Connections | Slack, Drive, WordPress and other connected tools |
 | Planning | Updating its to-do list, shown on the board |
-| Agent dock | Starting helper agents (the small robots) |
+| Agent dock | Starting helper agents (people too, or small robots in Smooth) |
 | Needs you | Waiting for your answer or permission |
 | Break area | Finished, waiting for your next task |
 
@@ -61,6 +61,8 @@ full web addresses are not sent to the page, because they can contain passwords.
 
 ## Credits
 
+- People and motion capture: [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (MIT licence, in `public/assets/people`),
+  converted to compact GLB files with an added lanyard.
 - 3D engine: [three.js](https://threejs.org) (MIT licence, in `public/vendor`).
 - Scanned textures, plants, bust and sky light: [Poly Haven](https://polyhaven.com) (CC0, in `public/assets`):
   Wood Floor, Red Brick, Hessian 230, Potted Plant 02, Potted Plant 04, Marble Bust 01, Lebombo.

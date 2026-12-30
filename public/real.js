@@ -4,6 +4,7 @@ import * as T from './vendor/three.module.js';
 import { CSM } from './vendor/CSM.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { HDRLoader } from './vendor/HDRLoader.js';
+import { People } from './humans.js';
 import { RoomLight, prepareShaders, kelvin } from './light.js';
 
 const MIRROR_Y = 0.055;                     // height of the mirror plane just above the floor
@@ -45,7 +46,9 @@ export async function loadKit(level) {
     new HDRLoader().loadAsync('assets/lebombo_1k.hdr'),
   ]);
   const baked = await Promise.all(['day', 'night'].map(n => fetch(`assets/light-${n}.bin`).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(`light-${n}.bin is missing`))))).catch(e => { console.error(e); return null; });
-  return new Kit(level, { floor, brick, cloth, plant, cactus, bust, sky, baked });
+  const kit = new Kit(level, { floor, brick, cloth, plant, cactus, bust, sky, baked });
+  kit.humans = await new People(kit).load();
+  return kit;
 }
 
 class Kit {
@@ -170,6 +173,42 @@ class Kit {
 
   people() { return this.screenGlow(this.physical({ vertexColors: true, roughness: 0.72, sheen: 0.35, sheenRoughness: 0.5 })); }
 
+  // One material of a scanned person: skin, cloth or hair.
+  person(src) {
+    if (src.name === 'lanyard') return src;
+    if (src.name === 'glasses') return this.lit(new T.MeshStandardMaterial({ name: 'glasses', color: 0x2a2522, roughness: 0.08, side: T.DoubleSide, transparent: true, opacity: 0.38, envMapIntensity: 1.6 }));
+    const hair = src.name === 'opacity', head = src.name === 'head';
+    for (const t of [src.map, src.normalMap, src.roughnessMap]) if (t) t.anisotropy = 8;
+    const m = this.lit(new T.MeshStandardMaterial({ name: src.name, map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, roughness: hair ? 0.55 : 1, side: hair ? T.DoubleSide : T.FrontSide, alphaTest: hair ? 0.38 : 0, envMapIntensity: head ? 0.7 : 0.6 }));
+    if (!hair) patch(m, head ? 'skin' : 'cloth', s => {
+      Object.assign(s.uniforms, { sunView: this.sunView, sunPower: this.sunPower });
+      after(s, 'vertexShader', 'common', 'attribute vec4 mask; varying vec2 vMask;'); after(s, 'vertexShader', 'begin_vertex', 'vMask = mask.xy;');
+      after(s, 'fragmentShader', 'common', 'uniform vec3 sunView; uniform float sunPower; varying vec2 vMask;');
+      after(s, 'fragmentShader', 'roughnessmap_fragment', `float eye = step(.5, vMask.x), skin = ${head ? '1. - eye' : 'smoothstep(.4, .7, vMask.y)'};
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(dot(diffuseColor.rgb, vec3(.3, .6, .1))), diffuseColor.rgb, .78) * vec3(.97, 1.03, 1.06), skin);
+        roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * .72, .34, .62), skin); roughnessFactor = mix(roughnessFactor, .06, eye);`);
+      // Subsurface scattering: light wraps past the edge of shadow and comes back red; thin edges glow a little.
+      after(s, 'fragmentShader', 'lights_fragment_end', `
+        { float nl = dot(normal, sunView), wrap = saturate((nl + .45) / 1.45) - saturate(nl), rim = pow(1. - saturate(dot(normal, normalize(vViewPosition))), 3.) * saturate(dot(-normalize(vViewPosition), sunView) + .3);
+          reflectedLight.directDiffuse += diffuseColor.rgb * skin * sunPower * .3 * (wrap * vec3(.62, .2, .1) + rim * vec3(.5, .14, .07));
+          reflectedLight.indirectDiffuse *= mix(vec3(1.), vec3(1.07, .985, .96), skin); }`);
+    });
+    return hair ? m : this.screenGlow(m);
+  }
+
+  // Lanyard and ID badge in the agent's own colour.
+  lanyard(color) {
+    const m = this.lit(new T.MeshStandardMaterial({ name: 'lanyard', color, roughness: 0.55, side: T.DoubleSide, emissive: color, emissiveIntensity: 0.16, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -40 }));
+    patch(m, 'badge', s => {
+      after(s, 'vertexShader', 'common', 'attribute vec4 mask; varying float vCard; varying vec2 vC;'); after(s, 'vertexShader', 'begin_vertex', 'vCard = mask.y; vC = uv;');
+      after(s, 'fragmentShader', 'common', 'varying float vCard; varying vec2 vC;');
+      after(s, 'fragmentShader', 'color_fragment', `if (vCard > .5) { vec3 card = vec3(.86); if (vC.y > .72) card = diffuse;
+        else if (length((vC - vec2(.5, .5)) * vec2(1., 1.5)) < .19) card = diffuse * .45; else if (vC.y > .1 && vC.y < .16 && abs(vC.x - .5) < .3) card = vec3(.3); diffuseColor.rgb = card; }`);
+      after(s, 'fragmentShader', 'emissivemap_fragment', 'if (vCard > .5) totalEmissiveRadiance *= step(.72, vC.y);');
+    });
+    return m;
+  }
+
   // Soft bluish light from nearby monitors, added only to people and desks.
   screenGlow(m) {
     patch(m, 'glow', s => {
@@ -269,7 +308,7 @@ class Kit {
     const a = this.assets, seen = new Set();
     const std = m => { if (!seen.has(m)) { seen.add(m); /leaves/.test(m.name) ? this.leaf(m) : this.lit(m); } return m; };
     this.instances(a.plant, plants.map(([x, z, k], i) => [x, 0, z, 2.1 * k, i * 1.9]), std);
-    this.instances(a.cactus, [[-12.45, 0.55, 7.75, 1.7, 0.5], [2.55, 0.84, -5, 1.2, 1], [-1.45, 0.84, -1.6, 1.2, 2]], std);
+    this.instances(a.cactus, [[-12.45, 0.55, 7.75, 1.7, 0.5], [2.55, 0.75, -5, 1.2, 1], [-1.45, 0.75, -1.6, 1.2, 2]], std);
 
     const plinth = new T.Mesh(new T.BoxGeometry(0.75, 0.95, 0.75), this.physical({ color: 0xd8d6cf, roughness: 0.4, clearcoat: 0.3 }));
     plinth.position.set(9.3, 0.475, 5); plinth.castShadow = plinth.receiveShadow = true; this.scene.add(plinth);
