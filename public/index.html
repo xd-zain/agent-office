@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Office</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Agent Office</h1>
+    <p id="summary">Connecting…</p>
+  </header>
+  <section aria-labelledby="who">
+    <h2 id="who">Who’s here</h2>
+    <ul id="roster"></ul>
+    <p id="empty" hidden>Nobody is in yet. Start a Claude Code session and it will walk through the door. To see a busy office now, play the demo.</p>
+  </section>
+  <section aria-labelledby="feed-title" class="feed">
+    <h2 id="feed-title">Latest activity</h2>
+    <ol id="feed"></ol>
+  </section>
+</aside>
+<main id="stage" aria-label="3D view of the office">
+  <div id="tags" aria-hidden="true"></div>
+  <div class="bar">
+    <p id="mode" hidden></p>
+    <button id="home" type="button">Whole office</button>
+    <button id="night" type="button" aria-pressed="false">Night lights</button>
+    <button id="demo" type="button" aria-pressed="false">Play demo</button>
+  </div>
+  <p id="problem" hidden></p>
+</main>
+<p id="announce" role="status" class="sr"></p>
+<script type="module" src="main.js"></script>
+</body>
+</html>

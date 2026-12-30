@@ -1,0 +1,344 @@
+// Runs the office: moves workers between places, keeps name tags readable, handles the camera.
+import * as T from './vendor/three.module.js';
+import { OrbitControls } from './vendor/OrbitControls.js';
+import { buildOffice, drawBoard, drawDesk, drawWall, SLOTS, DOOR, LIFT, W, D } from './office.js';
+import { makeWorker, animate } from './people.js';
+
+const MIN_STAY = 3.5;                       // seconds at a place, so quick tools stay visible
+const HOME = new T.Vector3(0.13, 0.8, 1);  // camera direction for the whole-office view
+const calmQuery = matchMedia('(prefers-reduced-motion: reduce)');
+
+export class World {
+  constructor(stage, labels, onPick) {
+    this.stage = stage; this.labels = labels;
+    this.workers = new Map(); this.taken = new Map(); this.first = true; this.time = 0;
+    const r = this.renderer = new T.WebGLRenderer({ antialias: devicePixelRatio < 1.25, powerPreference: 'low-power' });
+    r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap;
+    r.toneMapping = T.NeutralToneMapping;
+    r.shadowMap.autoUpdate = false;
+    this.sharp = this.best = Math.min(devicePixelRatio, 1.5); r.setPixelRatio(this.sharp);
+    stage.prepend(r.domElement);
+    r.domElement.setAttribute('aria-hidden', 'true');
+
+    this.scene = new T.Scene(); this.scene.background = new T.Color();
+    this.camera = new T.PerspectiveCamera(32, 1, 0.5, 300);
+    this.hemi = new T.HemisphereLight(0xffffff, 0x8a7a66, 1);
+    this.sun = new T.DirectionalLight(0xffffff, 2);
+    this.sun.position.set(14, 26, 12); this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03;
+    Object.assign(this.sun.shadow.camera, { left: -22, right: 22, top: 20, bottom: -20, far: 70 });
+    this.scene.add(this.hemi, this.sun);
+
+    Object.assign(this, buildOffice(this.scene));
+    this.ring = new T.Mesh(new T.RingGeometry(0.62, 0.78, 40), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 }));
+    this.ring.rotation.x = -Math.PI / 2; this.ring.visible = false; this.scene.add(this.ring);
+    this.desks.forEach(d => drawDesk(d, null, 0));
+
+    const c = this.controls = new OrbitControls(this.camera, r.domElement);
+    c.enableDamping = !calmQuery.matches; c.maxPolarAngle = 1.32; c.minDistance = 7; c.maxDistance = 160;
+    c.addEventListener('start', () => { this.follow = null; this.goal = null; });
+    c.addEventListener('change', () => { this.touched = performance.now(); });
+
+    let down = null;
+    r.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+    r.domElement.addEventListener('pointerup', e => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+      const b = r.domElement.getBoundingClientRect(), ray = new T.Raycaster();
+      ray.setFromCamera(new T.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), this.camera);
+      const h = ray.intersectObjects([...this.workers.values()].map(w => w.hit))[0];
+      onPick(h ? h.object.userData.id : null);
+    });
+
+    new ResizeObserver(() => this.resize()).observe(stage);
+    this.resize(); this.home(true);
+    let prev = performance.now();
+    // 30 frames a second is plenty for watching; go smoother only while the camera moves.
+    r.setAnimationLoop(now => {
+      const gap = now - prev;
+      if (gap < 24 && now - (this.touched || 0) > 400) return;
+      prev = now; this.tune(gap); this.frame(Math.min(gap / 1000, 0.1));
+    });
+  }
+
+  // On slower graphics, draw fewer pixels until movement is smooth again.
+  tune(gap) {
+    if (gap > 500) return;                       // the window was hidden
+    this.pace = (this.pace || 33) * 0.93 + gap * 0.07;
+    this.paced = (this.paced || 0) + 1;
+    let next = this.sharp;
+    if (this.paced > 45 && this.pace > 48) { next = Math.max(0.75, this.sharp * 0.85); this.drops = (this.drops || 0) + 1; }
+    else if (this.paced > 200 * (this.drops || 1) && this.pace < 38) next = Math.min(this.best, this.sharp * 1.12);
+    if (next !== this.sharp) { this.sharp = next; this.paced = 0; this.pace = 33; this.renderer.setPixelRatio(next); }
+  }
+
+  resize() {
+    const w = Math.max(1, this.stage.clientWidth), h = Math.max(1, this.stage.clientHeight);
+    this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    if (!this.follow && !this.moved) this.home(true);
+  }
+
+  home(jump) {
+    this.follow = null;
+    this.goal = this.fit();
+    if (jump || calmQuery.matches) this.jumpToGoal();
+  }
+  // Find the distance and centre at which the whole building fills the view.
+  fit() {
+    const cam = this.camera.clone(), dir = HOME.clone().normalize(), target = new T.Vector3(), v = new T.Vector3();
+    const tan = Math.tan(T.MathUtils.degToRad(cam.fov / 2));
+    let dist = 50;
+    for (let n = 0; n < 12; n++) {
+      cam.position.copy(target).addScaledVector(dir, dist); cam.lookAt(target); cam.updateMatrixWorld();
+      let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+      for (const x of [-W / 2 - 0.4, W / 2 + 0.4]) for (const z of [-D / 2 - 0.4, D / 2 + 0.4]) for (const y of [-0.7, z < 0 || x < 0 ? 3.6 : 0]) {
+        v.set(x, y, z).project(cam);
+        x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+      }
+      const right = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), up = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      target.addScaledVector(right, (x0 + x1) / 2 * dist * tan * cam.aspect).addScaledVector(up, (y0 + y1) / 2 * dist * tan);
+      target.addScaledVector(dir, -target.y / dir.y);
+      dist *= Math.max((x1 - x0) / 1.95, (y1 - y0) / 1.8);
+    }
+    return { target, dist, dir };
+  }
+
+  jumpToGoal() {
+    const g = this.goal; if (!g) return;
+    this.controls.target.copy(g.target);
+    this.camera.position.copy(g.target).addScaledVector(g.dir, g.dist);
+    this.goal = null;
+  }
+
+  select(id) {
+    this.selected = id;
+    const w = this.workers.get(id);
+    this.moved = Boolean(w);
+    if (!w) { this.home(); return; }
+    this.follow = id;
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+    this.goal = { target: w.root.position.clone().setY(1), dist: 17, dir };
+    if (calmQuery.matches) this.jumpToGoal();
+    this.boardKey = null; this.screens();
+  }
+
+  setNight(on) {
+    this.scene.background.set(on ? 0x101c24 : 0xb9d3d3);
+    this.renderer.toneMappingExposure = on ? 1.1 : 1;
+    this.hemi.intensity = on ? 2.3 : 1.7; this.hemi.color.set(on ? 0x8fb2d8 : 0xffffff);
+    this.sun.intensity = on ? 0.7 : 2.3; this.sun.color.set(on ? 0x9dbcf0 : 0xfff1d8);
+    this.live.pools.forEach(p => { p.visible = on; });
+    this.live.sky.color.set(on ? 0x1d3b57 : 0xcdeaf0);
+  }
+
+  // ---------- data in ----------
+
+  setAgents(list, colors) {
+    this.list = list;
+    const ids = new Set(list.map(a => a.id));
+    for (const [id, w] of this.workers) if (!ids.has(id) && !w.leaving) {
+      w.leaving = true; w.data = { ...w.data, status: 'done', activity: 'Leaving' };
+      this.release(w); this.go(w, w.robot ? LIFT : DOOR); this.tag(w);
+    }
+    for (const a of list) {
+      let w = this.workers.get(a.id);
+      if (w?.leaving) { this.remove(w); w = null; }
+      if (!w) {
+        w = makeWorker(a, colors.get(a.id));
+        w.id = a.id; w.color = colors.get(a.id); w.stay = 99; w.pose = 'stand';
+        if (a.kind === 'session') {
+          let i = 0; while (this.desks[i]?.owner && i < 16) i++;
+          w.desk = this.addDesk(i % 16);
+          if (!w.desk.owner) w.desk.owner = a.id;
+          drawDesk(w.desk, null, 0);
+        }
+        const from = w.robot ? LIFT : DOOR;
+        w.root.position.set(from.x, 0, from.z); this.scene.add(w.root);
+        w.el = document.createElement('div'); w.el.className = 'tag';
+        w.el.append(document.createElement('b'), document.createElement('span'));
+        w.el.style.setProperty('--c', w.color); this.labels.append(w.el);
+        this.workers.set(a.id, w);
+        w.instant = this.first || calmQuery.matches;
+      }
+      w.data = a; this.tag(w);
+    }
+    if (list.length) this.first = false;
+    this.screens();
+  }
+
+  clear() {
+    for (const w of [...this.workers.values()]) this.remove(w);
+    this.first = true;
+  }
+
+  tag(w) {
+    // Still finishing up at the last place: keep that text until it sets off.
+    if (w.here && w.here !== w.data.zone && !w.leaving && w.data.status === 'working') return;
+    const { name, status, activity } = w.data, key = name + status + activity;
+    if (w.tagKey === key) return;
+    w.tagKey = key; w.el.dataset.status = status;
+    w.el.firstChild.textContent = name;
+    w.el.lastChild.textContent = status === 'resting' ? '' : activity;
+    w.size = null;
+  }
+
+  screens() {
+    const list = this.list || [];
+    const sel = list.find(a => a.id === this.selected && a.plan.length);
+    const act = sel || list.filter(a => a.plan.length)
+      .sort((a, b) => (b.status !== 'resting') - (a.status !== 'resting') || (b.recent[0]?.ts || 0) - (a.recent[0]?.ts || 0))[0];
+    const bk = act ? act.name + JSON.stringify(act.plan) : '-';
+    if (bk !== this.boardKey) { this.boardKey = bk; drawBoard(this.live.board, act); }
+    const web = list.filter(a => a.zone === 'web' && a.status === 'working').map(a => `${a.name}: ${a.activity}`), wk = web.join('|');
+    if (wk !== this.wallKey) { this.wallKey = wk; drawWall(this.live.wall, web); }
+  }
+
+  // ---------- moving around ----------
+
+  release(w) { if (w.slot) { this.taken.delete(w.slot); w.slot = null; } }
+
+  place(w) {
+    const { zone, parent } = w.data;
+    this.release(w);
+    if (zone === 'desk') {
+      if (w.desk) return w.desk.seat;
+      const p = this.workers.get(parent)?.desk;           // helpers think beside their boss's desk
+      if (p) for (let i = 0; i < 8; i++) {
+        const k = `side${p.i}-${i}`;
+        if (this.taken.has(k)) continue;
+        this.taken.set(k, w.id); w.slot = k;
+        return { x: p.seat.x + 1.05, z: p.seat.z - 0.9 + i * 0.85, r: -Math.PI / 2 };
+      }
+      return { x: 9, z: 6, r: -Math.PI / 2 };
+    }
+    const slots = SLOTS[zone] || SLOTS.connectors;
+    for (let i = 0; i < slots.length; i++) {
+      const k = `${zone}-${i}`;
+      if (!this.taken.has(k)) { this.taken.set(k, w.id); w.slot = k; return slots[i]; }
+    }
+    const s = slots[Math.floor(Math.random() * slots.length)];
+    return { x: s.x - Math.sin(s.r) * 1.2, z: s.z - Math.cos(s.r) * 1.2, r: s.r, extra: true };
+  }
+
+  go(w, spot) {
+    w.spot = spot; w.stay = 0;
+    if (w.instant) { w.root.position.set(spot.x, 0, spot.z); w.root.rotation.y = spot.r || 0; w.route = []; w.instant = calmQuery.matches; }
+    else w.route = this.nav.path(w.root.position, spot);
+  }
+
+  poseOf(w) {
+    const { zone, status, activity } = w.data;
+    if (w.robot) return zone === 'desk' && activity === 'Thinking' ? 'think' : 'use';
+    if (status === 'waiting') return 'wave';
+    if (zone === 'lounge') return w.spot?.extra ? 'stand' : 'relax';
+    if (zone === 'desk') return activity === 'Thinking' ? 'think' : 'type';
+    return 'use';
+  }
+
+  remove(w) {
+    this.release(w); this.scene.remove(w.root); w.el.remove();
+    w.body.traverse(o => o.geometry?.dispose());
+    if (w.desk?.owner === w.id) { w.desk.owner = null; w.desk.on = null; drawDesk(w.desk, null, 0); }
+    this.workers.delete(w.id);
+    if (this.follow === w.id) this.home();
+  }
+
+  frame(dt) {
+    const t = this.time += dt, calm = calmQuery.matches, busy = {};
+    for (const w of [...this.workers.values()]) {
+      w.stay += dt;
+      const urgent = w.data.status === 'waiting' || w.here !== w.data.zone && w.here === undefined;
+      const walking = w.route?.length > 0;
+      if (!w.leaving && w.here !== w.data.zone && !walking && (urgent || w.stay > MIN_STAY)) { w.here = w.data.zone; this.go(w, this.place(w)); this.tag(w); }
+
+      if (w.route?.length) {
+        const p = w.root.position, n = w.route[0], dx = n.x - p.x, dz = n.z - p.z, d = Math.hypot(dx, dz);
+        const step = (w.robot ? 3.6 : 3) * dt;
+        if (d <= step) { p.x = n.x; p.z = n.z; w.route.shift(); if (!w.route.length) w.stay = 0; }
+        else { p.x += dx / d * step; p.z += dz / d * step; this.face(w, Math.atan2(dx, dz), dt); }
+        w.pose = 'walk';
+      } else if (w.leaving) { this.remove(w); continue; }
+      else {
+        if (w.spot) this.face(w, w.spot.r || 0, dt);
+        w.pose = this.poseOf(w); busy[w.here] = true;
+      }
+      animate(w, w.pose, t, dt, calm);
+
+      if (w.desk?.owner === w.id) {
+        const on = w.here === 'desk' && !w.route?.length;
+        const seed = on && !calm ? Math.floor(t * 1.2) % 8 : 0, key = on ? `on${seed}` : 'off';
+        if (w.desk.on !== key) { w.desk.on = key; drawDesk(w.desk, on ? w.color : null, seed); }
+      }
+    }
+
+    if (!calm) {
+      this.live.globe.rotation.y += dt * (busy.web ? 0.9 : 0.08);
+      if (Math.floor(t * 2) !== this.ledTick) {
+        this.ledTick = Math.floor(t * 2);
+        const c = this.ledColor ||= new T.Color(), l = this.live.leds;
+        for (let i = 0; i < l.count; i++) l.setColorAt(i, c.setHex(busy.terminal && (i * 7 + this.ledTick * 5) % 3 === 0 ? 0xffd766 : (i * 13 + (busy.terminal ? this.ledTick : 0)) % 4 ? 0x2fae7c : 0x1a4a3c));
+        l.instanceColor.needsUpdate = true;
+      }
+    }
+    const waiting = (this.list || []).some(a => a.status === 'waiting');
+    this.live.beacon.material.emissiveIntensity = waiting ? (calm ? 2 : 1.4 + Math.sin(t * 4) * 1.1) : 0.05;
+
+    this.moveCamera(dt);
+    this.renderer.shadowMap.needsUpdate = (this.odd = !this.odd);
+    this.renderer.render(this.scene, this.camera);
+    this.placeTags();
+  }
+
+  face(w, r, dt) {
+    let d = (r - w.root.rotation.y) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2;
+    w.root.rotation.y += d * (1 - Math.exp(-dt * 9));
+  }
+
+  moveCamera(dt) {
+    const f = this.workers.get(this.follow), c = this.controls, k = calmQuery.matches ? 1 : 1 - Math.exp(-dt * 3.5);
+    if (f) {
+      const goal = f.root.position.clone().setY(1);
+      if (this.goal) this.goal.target.copy(goal);
+      else { const d = goal.sub(c.target).multiplyScalar(k); c.target.add(d); this.camera.position.add(d); }
+    }
+    if (this.goal) {
+      const g = this.goal, off = this.camera.position.clone().sub(c.target), len = off.length();
+      c.target.lerp(g.target, k);
+      const dir = off.normalize().lerp(g.dir, k).normalize(), dist = len + (g.dist - len) * k;
+      this.camera.position.copy(c.target).addScaledVector(dir, dist);
+      if (Math.abs(dist - g.dist) < 0.05 && c.target.distanceTo(g.target) < 0.05) this.goal = null;
+    }
+    c.update();
+    const s = this.workers.get(this.selected);
+    this.ring.visible = Boolean(s);
+    if (s) this.ring.position.set(s.root.position.x, 0.08, s.root.position.z);
+  }
+
+  placeTags() {
+    const w2 = this.stage.clientWidth, h2 = this.stage.clientHeight, v = new T.Vector3(), items = [];
+    for (const w of this.workers.values()) {
+      v.copy(w.root.position); v.y += w.height + 0.35 + (['relax', 'type', 'think'].includes(w.pose) && !w.robot ? -0.3 : 0);
+      v.project(this.camera);
+      const x = (v.x + 1) / 2 * w2, y = (1 - v.y) / 2 * h2;
+      const off = v.z > 1 || x < -60 || y < -20 || x > w2 + 60 || y > h2 + 40;
+      w.el.hidden = off;
+      if (off) continue;
+      if (!w.size) w.size = [w.el.offsetWidth, w.el.offsetHeight];
+      items.push({ w, x: Math.min(w2 - w.size[0] / 2 - 6, Math.max(w.size[0] / 2 + 6, x)), y });
+    }
+    // nearest tag keeps its spot; anything it would cover moves up
+    items.sort((a, b) => b.y - a.y);
+    const placed = [];
+    for (const it of items) {
+      const [tw, th] = it.w.size;
+      for (let guard = 0; guard < 12; guard++) {
+        const hit = placed.find(p => Math.abs(p.x - it.x) < (p.tw + tw) / 2 + 4 && it.y > p.y - p.th - 3 && it.y - th < p.y + 3);
+        if (!hit) break;
+        it.y = hit.y - hit.th - 4;
+      }
+      it.y = Math.max(th + 4, it.y);
+      placed.push({ x: it.x, y: it.y, tw, th });
+      it.w.el.style.transform = `translate(${Math.round(it.x - tw / 2)}px, ${Math.round(it.y - th)}px)`;
+    }
+  }
+}
