@@ -3,8 +3,9 @@ import * as T from './vendor/three.module.js';
 import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
+let segments = 2;
 const mat = color => new T.MeshLambertMaterial({ color });
-const box = (w, h, d, r = 0.06) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01));
+const box = (w, h, d, r = 0.06) => new RoundedBoxGeometry(w, h, d, segments, Math.min(r, w / 2.01, h / 2.01, d / 2.01));
 const SKIN = [0xf0c8a4, 0xd9a074, 0xb67a50, 0x8a5636, 0x633b26];
 const HAIR = [0x231a17, 0x4a2e1f, 0x7b4a24, 0x2b2f3a, 0xb98a4b, 0x8b8b8b];
 const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
@@ -14,7 +15,7 @@ function mesh(geo, material, x = 0, y = 0, z = 0) {
   m.position.set(x, y, z); m.castShadow = true;
   return m;
 }
-const G = {
+const shapes = () => ({
   torso: box(0.5, 0.62, 0.3, 0.12), hips: box(0.44, 0.2, 0.28, 0.08), head: box(0.4, 0.42, 0.38, 0.15),
   hair: box(0.44, 0.2, 0.42, 0.1), back: box(0.42, 0.34, 0.12, 0.06), thigh: box(0.18, 0.46, 0.2, 0.08),
   shin: box(0.16, 0.42, 0.18, 0.07), shoe: box(0.18, 0.12, 0.3, 0.05), arm: box(0.14, 0.34, 0.16, 0.07),
@@ -23,14 +24,21 @@ const G = {
   reye: new T.SphereGeometry(0.045, 10, 10), skirt: new T.CylinderGeometry(0.2, 0.27, 0.16, 18),
   rarm: box(0.1, 0.34, 0.12, 0.05), ant: new T.CylinderGeometry(0.012, 0.012, 0.18, 6),
   hit: new T.CylinderGeometry(0.6, 0.6, 2.1, 8),
-};
+});
+let G = shapes();
 const dark = mat(0x1a2024), trousers = [mat(0x2c3a4a), mat(0x4a4338), mat(0x3a3a40)], shell = mat(0xe8ecea);
-const painted = new T.MeshLambertMaterial({ vertexColors: true });
+let painted = new T.MeshLambertMaterial({ vertexColors: true }), paintedRobot = painted;
+
+// Smoother shapes and better materials for the realistic levels.
+export function dressPeople(kit) {
+  segments = 6; G = shapes(); painted = kit.people(); paintedRobot = kit.carPaint();
+  kit.shiny = [paintedRobot];
+}
 
 // Join the pieces of each moving part into one mesh, with colours painted on.
-function bake(group) {
+function bake(group, material = painted) {
   const parts = group.children.filter(c => c.isMesh);
-  for (const c of group.children) if (!c.isMesh) bake(c);
+  for (const c of group.children) if (!c.isMesh) bake(c, material);
   if (!parts.length) return;
   const geos = parts.map(o => {
     o.updateMatrix();
@@ -41,16 +49,41 @@ function bake(group) {
     g.setAttribute('color', new T.BufferAttribute(c, 3));
     return g;
   });
-  group.remove(...parts); group.add(mesh(mergeGeometries(geos), painted));
+  group.remove(...parts); group.add(mesh(mergeGeometries(geos), material));
   geos.forEach(g => g.dispose());
+}
+
+// Character rig: one skin over a skeleton. Points near an elbow or knee follow both bones.
+function skin2(root, body, w) {
+  const spine = new T.Bone(), bones = [spine], geos = [];
+  for (const c of [...body.children]) spine.add(c);
+  body.add(spine); root.updateMatrixWorld(true);
+  spine.traverse(o => { if (o.isBone && o !== spine) bones.push(o); });
+  for (const bone of bones) for (const o of bone.children.filter(c => c.isMesh)) {
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); g.clearGroups(); g.applyMatrix4(o.matrixWorld); g.deleteAttribute('uv');
+    const p = g.attributes.position, n = p.count, c = new Float32Array(n * 3), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    const own = bones.indexOf(bone), up = bones.indexOf(bone.parent), low = bones.findIndex(b => b.parent === bone && bone !== spine);
+    const jointY = i => bones[i].getWorldPosition(new T.Vector3()).y, bent = bone !== spine && bone !== w.head;
+    for (let i = 0; i < n; i++) {
+      o.material.color.toArray(c, i * 3); let other = own, k = 0; const y = p.getY(i);
+      if (bent && low > 0) { k = T.MathUtils.smoothstep(jointY(low) + 0.09 - y, 0, 0.18); other = low; }
+      else if (bent && up > 0) { k = 1 - T.MathUtils.smoothstep(jointY(own) + 0.09 - y, 0, 0.18); other = up; }
+      si.set([own, other, 0, 0], i * 4); sw.set([1 - k, k, 0, 0], i * 4);
+    }
+    g.setAttribute('color', new T.BufferAttribute(c, 3)); g.setAttribute('skinIndex', new T.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new T.BufferAttribute(sw, 4));
+    geos.push(g); bone.remove(o);
+  }
+  const m = new T.SkinnedMesh(mergeGeometries(geos), painted); geos.forEach(g => g.dispose());
+  m.castShadow = true; m.frustumCulled = false; body.add(m); root.updateMatrixWorld(true); m.bind(new T.Skeleton(bones));
 }
 
 const hitMat = new T.MeshBasicMaterial({ visible: false });
 
 function limb(parent, upper, lower, m1, m2, x, y, len, extra) {
-  const a = new T.Group(); a.position.set(x, y, 0); parent.add(a);
+  const Joint = paintedRobot !== painted ? T.Bone : T.Group;
+  const a = new Joint(); a.position.set(x, y, 0); parent.add(a);
   a.add(mesh(upper, m1, 0, -len / 2, 0));
-  const b = new T.Group(); b.position.y = -len; a.add(b);
+  const b = new Joint(); b.position.y = -len; a.add(b);
   b.add(mesh(lower, m2, 0, -len / 2, 0));
   if (extra) b.add(extra);
   return { a, b };
@@ -74,14 +107,15 @@ export function makeWorker(agent, color) {
       const a = new T.Group(); a.position.set(s * 0.34, 0.72, 0); body.add(a);
       a.add(mesh(G.rarm, tint, 0, -0.15, 0)); w.joints[s < 0 ? 'la' : 'ra'] = a;
     }
-    w.head = head; w.height = 1.45; bake(body);
+    w.head = head; w.height = 1.45; bake(body, paintedRobot);
     return w;
   }
 
+  const rig = Boolean(paintedRobot !== painted), Joint = rig ? T.Bone : T.Group;
   const h = hash(agent.id), skin = mat(SKIN[h % SKIN.length]), hair = mat(HAIR[(h >>> 4) % HAIR.length]);
   const pants = trousers[(h >>> 8) % trousers.length];
   body.add(mesh(G.hips, pants, 0, 0.88, 0), mesh(G.torso, tint, 0, 1.2, 0));
-  const head = new T.Group(); head.position.y = 1.74; body.add(head);
+  const head = new Joint(); head.position.y = 1.74; body.add(head);
   head.add(mesh(G.head, skin), mesh(G.hair, hair, 0, 0.17, -0.02), mesh(G.back, hair, 0, (h >>> 6) % 2 ? -0.06 : 0.02, -0.17));
   head.add(mesh(G.eye, dark, -0.09, 0.01, 0.185), mesh(G.eye, dark, 0.09, 0.01, 0.185));
   const shoe = () => mesh(G.shoe, dark, 0, -0.42, 0.05);
@@ -90,7 +124,7 @@ export function makeWorker(agent, color) {
   const la = limb(body, G.arm, G.fore, tint, skin, -0.32, 1.44, 0.3);
   const ra = limb(body, G.arm, G.fore, tint, skin, 0.32, 1.44, 0.3);
   w.joints = { ll: ll.a, lk: ll.b, rl: rl.a, rk: rl.b, la: la.a, le: la.b, ra: ra.a, re: ra.b };
-  w.head = head; w.height = 2; bake(body);
+  w.head = head; w.height = 2; if (rig) skin2(root, body, w); else bake(body);
   return w;
 }
 

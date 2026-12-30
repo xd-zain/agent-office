@@ -2,21 +2,22 @@
 import * as T from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { buildOffice, drawBoard, drawDesk, drawWall, SLOTS, DOOR, LIFT, W, D } from './office.js';
-import { makeWorker, animate } from './people.js';
+import { makeWorker, animate, dressPeople } from './people.js';
 
 const MIN_STAY = 3.5;                       // seconds at a place, so quick tools stay visible
 const HOME = new T.Vector3(0.13, 0.8, 1);  // camera direction for the whole-office view
 const calmQuery = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class World {
-  constructor(stage, labels, onPick) {
+  constructor(stage, labels, onPick, kit = null, parts = {}, onSlow = null) {
+    this.kit = kit; this.onSlow = onSlow; this.floorSharp = kit ? 0.5 : 0.75;
     this.stage = stage; this.labels = labels;
     this.workers = new Map(); this.taken = new Map(); this.first = true; this.time = 0;
-    const r = this.renderer = new T.WebGLRenderer({ antialias: devicePixelRatio < 1.25, powerPreference: 'low-power' });
+    const r = this.renderer = new T.WebGLRenderer({ antialias: !kit && devicePixelRatio < 1.25, powerPreference: kit ? 'high-performance' : 'low-power' });
     r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap;
-    r.toneMapping = T.NeutralToneMapping;
+    r.toneMapping = kit ? T.NoToneMapping : T.NeutralToneMapping;   // the film pipeline applies ACES itself
     r.shadowMap.autoUpdate = false;
-    this.sharp = this.best = Math.min(devicePixelRatio, 1.5); r.setPixelRatio(this.sharp);
+    this.sharp = this.best = Math.min(devicePixelRatio, kit ? 1 : 1.5); r.setPixelRatio(this.sharp);
     stage.prepend(r.domElement);
     r.domElement.setAttribute('aria-hidden', 'true');
 
@@ -27,12 +28,15 @@ export class World {
     this.sun.position.set(14, 26, 12); this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03;
     Object.assign(this.sun.shadow.camera, { left: -22, right: 22, top: 20, bottom: -20, far: 70 });
-    this.scene.add(this.hemi, this.sun);
+    this.scene.add(this.hemi);
+    if (kit) { kit.start(r, this.scene, this.camera); dressPeople(kit); this.film = new parts.Film(r, this.scene, this.camera, kit); } else this.scene.add(this.sun);
 
-    Object.assign(this, buildOffice(this.scene));
+    Object.assign(this, buildOffice(this.scene, kit));
     this.ring = new T.Mesh(new T.RingGeometry(0.62, 0.78, 40), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 }));
     this.ring.rotation.x = -Math.PI / 2; this.ring.visible = false; this.scene.add(this.ring);
     this.desks.forEach(d => drawDesk(d, null, 0));
+    if (kit) this.extras = new parts.Extras(kit, this.scene, this.nav, this.live, this.camera);
+    this.hold = 0; this.kick = 0;
 
     const c = this.controls = new OrbitControls(this.camera, r.domElement);
     c.enableDamping = !calmQuery.matches; c.maxPolarAngle = 1.32; c.minDistance = 7; c.maxDistance = 160;
@@ -41,12 +45,21 @@ export class World {
 
     let down = null;
     r.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
-    r.domElement.addEventListener('pointerup', e => {
-      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+    const cast = e => {
       const b = r.domElement.getBoundingClientRect(), ray = new T.Raycaster();
       ray.setFromCamera(new T.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), this.camera);
-      const h = ray.intersectObjects([...this.workers.values()].map(w => w.hit))[0];
-      onPick(h ? h.object.userData.id : null);
+      return [ray.intersectObjects([...this.workers.values()].map(w => w.hit))[0], ray.intersectObjects(this.extras?.targets || [])[0]];
+    };
+    let looked = 0;
+    r.domElement.addEventListener('pointermove', e => {
+      if (e.buttons || e.timeStamp - looked < 80) return;
+      looked = e.timeStamp; r.domElement.style.cursor = cast(e).some(Boolean) ? 'pointer' : '';
+    });
+    r.domElement.addEventListener('pointerup', e => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+      const [who, thing] = cast(e);
+      if (!who && thing) { thing.object.userData.act(thing); return; }
+      onPick(who ? who.object.userData.id : null);
     });
 
     new ResizeObserver(() => this.resize()).observe(stage);
@@ -61,14 +74,18 @@ export class World {
   }
 
   // On slower graphics, draw fewer pixels until movement is smooth again.
+  // Judged by time, not by frame count, so a very slow start is corrected within seconds.
   tune(gap) {
-    if (gap > 500) return;                       // the window was hidden
-    this.pace = (this.pace || 33) * 0.93 + gap * 0.07;
-    this.paced = (this.paced || 0) + 1;
+    if (document.hidden || gap > 3000) { this.seen = this.spent = 0; return; }   // the window was hidden
+    this.seen = (this.seen || 0) + 1; this.spent = (this.spent || 0) + gap;
+    if (this.spent < 1500 || this.seen < 4) return;
+    const pace = this.spent / this.seen; this.seen = this.spent = 0; this.calmFor = pace < 38 ? (this.calmFor || 0) + 1 : 0;
     let next = this.sharp;
-    if (this.paced > 45 && this.pace > 48) { next = Math.max(0.75, this.sharp * 0.85); this.drops = (this.drops || 0) + 1; }
-    else if (this.paced > 200 * (this.drops || 1) && this.pace < 38) next = Math.min(this.best, this.sharp * 1.12);
-    if (next !== this.sharp) { this.sharp = next; this.paced = 0; this.pace = 33; this.renderer.setPixelRatio(next); }
+    if (pace > 46) { next = Math.max(this.floorSharp, this.sharp * Math.max(0.6, Math.sqrt(38 / pace))); this.drops = Math.min(8, (this.drops || 0) + 1); }
+    else if (this.calmFor > 4 * (this.drops || 1)) { next = Math.min(this.best, this.sharp * 1.1); this.calmFor = 0; }
+    this.slowFor = pace > 100 && this.sharp <= this.floorSharp ? (this.slowFor || 0) + 1 : 0;
+    if (this.kit && this.slowFor > 2) { this.onSlow?.(); this.onSlow = null; }
+    if (Math.abs(next - this.sharp) > 0.01) { this.sharp = next; this.renderer.setPixelRatio(next); }
   }
 
   resize() {
@@ -127,6 +144,7 @@ export class World {
     this.hemi.intensity = on ? 2.3 : 1.7; this.hemi.color.set(on ? 0x8fb2d8 : 0xffffff);
     this.sun.intensity = on ? 0.7 : 2.3; this.sun.color.set(on ? 0x9dbcf0 : 0xfff1d8);
     this.live.pools.forEach(p => { p.visible = on; });
+    if (this.kit) { this.kit.setNight(on, this.hemi); this.film.night.value = on ? 1 : 0; this.film.expo.value = on ? 1.6 : 1.42; }
     this.live.sky.color.set(on ? 0x1d3b57 : 0xcdeaf0);
   }
 
@@ -138,6 +156,11 @@ export class World {
     for (const [id, w] of this.workers) if (!ids.has(id) && !w.leaving) {
       w.leaving = true; w.data = { ...w.data, status: 'done', activity: 'Leaving' };
       this.release(w); this.go(w, w.robot ? LIFT : DOOR); this.tag(w);
+    }
+    if (this.kit) {                              // each new real step drops a pebble in the pond
+      const step = Math.max(0, ...list.map(a => a.recent[0]?.ts || 0));
+      if (this.lastStep && step > this.lastStep) this.kit.drop();
+      this.lastStep = step;
     }
     for (const a of list) {
       let w = this.workers.get(a.id);
@@ -153,6 +176,7 @@ export class World {
         }
         const from = w.robot ? LIFT : DOOR;
         w.root.position.set(from.x, 0, from.z); this.scene.add(w.root);
+        w.movers = this.film?.track(w.body) || [];
         w.el = document.createElement('div'); w.el.className = 'tag';
         w.el.append(document.createElement('b'), document.createElement('span'));
         w.el.style.setProperty('--c', w.color); this.labels.append(w.el);
@@ -242,7 +266,15 @@ export class World {
     if (this.follow === w.id) this.home();
   }
 
-  frame(dt) {
+  // Hit stop: when someone arrives with a question the world freezes for a blink, then lands.
+  impact(w) {
+    if (!this.kit || calmQuery.matches || w.hitFor === w.data.since) return;
+    w.hitFor = w.data.since; this.hold = 0.11; this.kick = 1; w.punch = 1; this.kit.drop(0.9); this.extras.gust = 0.8;
+  }
+
+  frame(real) {
+    let dt = real;
+    if (this.hold > 0) { this.hold -= real; dt = real * 0.03; }
     const t = this.time += dt, calm = calmQuery.matches, busy = {};
     for (const w of [...this.workers.values()]) {
       w.stay += dt;
@@ -253,7 +285,7 @@ export class World {
       if (w.route?.length) {
         const p = w.root.position, n = w.route[0], dx = n.x - p.x, dz = n.z - p.z, d = Math.hypot(dx, dz);
         const step = (w.robot ? 3.6 : 3) * dt;
-        if (d <= step) { p.x = n.x; p.z = n.z; w.route.shift(); if (!w.route.length) w.stay = 0; }
+        if (d <= step) { p.x = n.x; p.z = n.z; w.route.shift(); if (!w.route.length) { w.stay = 0; if (w.here === 'reception') this.impact(w); } }
         else { p.x += dx / d * step; p.z += dz / d * step; this.face(w, Math.atan2(dx, dz), dt); }
         w.pose = 'walk';
       } else if (w.leaving) { this.remove(w); continue; }
@@ -262,6 +294,7 @@ export class World {
         w.pose = this.poseOf(w); busy[w.here] = true;
       }
       animate(w, w.pose, t, dt, calm);
+      if (w.punch) { w.punch = w.punch < 0.02 ? 0 : w.punch * Math.exp(-dt * 7); const s = Math.sin(w.punch * 9) * w.punch * 0.16; w.body.scale.set(1 + s, 1 - s, 1 + s); }
 
       if (w.desk?.owner === w.id) {
         const on = w.here === 'desk' && !w.route?.length;
@@ -282,9 +315,19 @@ export class World {
     const waiting = (this.list || []).some(a => a.status === 'waiting');
     this.live.beacon.material.emissiveIntensity = waiting ? (calm ? 2 : 1.4 + Math.sin(t * 4) * 1.1) : 0.05;
 
-    this.moveCamera(dt);
-    this.renderer.shadowMap.needsUpdate = (this.odd = !this.odd);
-    this.renderer.render(this.scene, this.camera);
+    this.moveCamera(real);
+    this.extras?.update(calm ? 0 : dt, this.workers, calm);
+    const shake = this.kick > 0.02 ? (this.kick *= Math.exp(-real * 9)) * 0.07 : 0, away = Math.sin(this.time * 70) * shake;
+    this.camera.position.y += away;
+    if (this.film) {
+      const f = this.film; f.heat.value += ((busy.terminal ? 1 : 0.3) * (calm ? 0 : 1) - f.heat.value) * Math.min(1, dt * 2);
+      this.kit.before(calm ? 0 : dt, this.camera.position.distanceTo(this.controls.target), calm, this.renderer.getDrawingBufferSize(this.size2 ||= new T.Vector2()), performance.now() - (this.touched || 0) < 400);
+      f.render([...this.workers.values()].flatMap(w => w.movers), dt, calm);
+    } else {
+      this.renderer.shadowMap.needsUpdate = (this.odd = !this.odd);
+      this.renderer.render(this.scene, this.camera);
+    }
+    this.camera.position.y -= away;
     this.placeTags();
   }
 

@@ -2,7 +2,7 @@
 
 A live 3D office that shows what your Claude Code sessions are doing.
 
-![The office in demo mode: small 3D people at desks, two robots in the server room and one worker waving in the Needs you area](docs/demo.png)
+![The office at the Cinema level: people at wooden desks on a reflective floor, robots in the library and leaves drifting past a stone bust](docs/demo.png)
 
 *Demo mode, with made-up workers.*
 
@@ -35,10 +35,34 @@ This is an unofficial project, not made or endorsed by Anthropic.
 | Needs you | Waiting for your answer or permission |
 | Break area | Finished, waiting for your next task |
 
+## Graphics
+
+Pick a level at the top right. The picture gets softer by itself when the computer can't keep up.
+
+| Level | What you get |
+|---|---|
+| Smooth | The simple look. Best for old computers and battery life |
+| Real | Scanned materials, soft cascaded shadows, water, cloth, leaves, bloom and film colour |
+| Cinema | Everything in Real, plus mirror floors, live reflections, sunbeams, fog, steam, heat haze and motion blur |
+
+Things to try in Real and Cinema:
+
+- Click the pond, a plant or a hanging cloth.
+- Watch the metal sculpture: it has one petal for each person at work (2 to 9).
+- Watch the pond: each new step an agent takes drops a pebble in.
+
+If your system asks for reduced motion, camera shake, motion blur, wind and hit stop are off.
+
+## Privacy
+
 It only reads files in your `.claude` folder and never changes them. Commands and
 full web addresses are not sent to the page, because they can contain passwords.
 `AGENT_OFFICE_PORT` changes the port.
 
-3D engine: three.js (MIT licence, in `public/vendor`).
+## Credits
+
+- 3D engine: [three.js](https://threejs.org) (MIT licence, in `public/vendor`).
+- Scanned textures, plants, bust and sky light: [Poly Haven](https://polyhaven.com) (CC0, in `public/assets`):
+  Wood Floor, Red Brick, Hessian 230, Potted Plant 02, Potted Plant 04, Marble Bust 01, Lebombo.
 
 MIT licence, see `LICENSE`.

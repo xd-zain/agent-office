@@ -3,11 +3,25 @@ import { startDemo } from './demo.js';
 const $ = id => document.getElementById(id);
 const COLORS = ['#e8694a', '#4aa8ff', '#f2bb3b', '#5fc48d', '#c58af0', '#ff8fb1', '#38c6c6', '#b5cc4e', '#ff9f5a', '#8f9bff', '#e3d3b8', '#d1606f'];
 const colors = new Map(), rows = new Map();
-let world, agents = [], selected = null, stopDemo = null, live = null, connected = false, told = new Set();
+let lost = false, world, agents = [], selected = null, stopDemo = null, live = null, connected = false, told = new Set();
+
+// Graphics level. Changing it reloads the page, because materials are built once.
+const LEVELS = ['smooth', 'real', 'cinema'];
+const keep = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+let level = LEVELS.includes(keep.get('graphics')) ? keep.get('graphics') : innerWidth < 760 ? 'smooth' : 'cinema';
+$('graphics').value = level;
+$('graphics').addEventListener('change', e => { keep.set('graphics', e.target.value); if (stopDemo) sessionStorage.setItem('demo', '1'); location.reload(); });
 
 try {
   const { World } = await import('./world.js');
-  world = new World($('stage'), $('tags'), id => select(id === selected ? null : id));
+  let kit = null, parts = {};
+  if (level !== 'smooth') {
+    $('summary').textContent = 'Loading the realistic office…';
+    try { kit = await (await import('./real.js')).loadKit(level); parts = { ...await import('./film.js'), ...await import('./extras.js') }; }
+    catch (e) { console.error(e); kit = null; problem('The realistic materials could not be loaded, so this is the Smooth version.'); }
+  }
+  world = new World($('stage'), $('tags'), id => select(id === selected ? null : id), kit, parts,
+    () => problem(`“${level === 'cinema' ? 'Cinema' : 'Real'}” is heavy for this computer. For smoother movement, choose ${level === 'cinema' ? 'Real or Smooth' : 'Smooth'} under Graphics.`));
 } catch (e) {
   console.error(e);
   problem('The 3D view could not start on this computer. The list on the left still works. Turning on graphics acceleration in the browser settings usually fixes it.');
@@ -116,8 +130,8 @@ function select(id) {
 
 function connect() {
   live = new EventSource('/events');
-  live.onmessage = e => { connected = true; if (stopDemo) return; problem(''); show(JSON.parse(e.data)); };
-  live.onerror = () => { if (!stopDemo) problem('Lost contact with the office. Open “Agent Office” again if this message stays.'); };
+  live.onmessage = e => { connected = true; if (stopDemo) return; if (lost) { lost = false; problem(''); } show(JSON.parse(e.data)); };
+  live.onerror = () => { if (!stopDemo) lost = true, problem('Lost contact with the office. Open “Agent Office” again if this message stays.'); };
 }
 
 function setDemo(on) {
@@ -135,3 +149,4 @@ $('demo').addEventListener('click', () => setDemo(!stopDemo));
 addEventListener('keydown', e => { if (e.key === 'Escape' && selected) select(null); });
 setInterval(drawRoster, 30000);
 applyNight(); connect();
+if (sessionStorage.getItem('demo')) { sessionStorage.removeItem('demo'); setDemo(true); }
