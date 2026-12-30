@@ -2,6 +2,10 @@
 
 A live 3D office that shows what your Claude Code sessions are doing.
 
+![The office in demo mode: small 3D people at desks, two robots in the server room and one worker waving in the Needs you area](docs/demo.png)
+
+*Demo mode, with made-up workers.*
+
 ## Open it
 
 1. Install [Node.js](https://nodejs.org).
