@@ -23,7 +23,7 @@ export class World {
     r.domElement.setAttribute('aria-hidden', 'true');
 
     this.scene = new T.Scene(); this.scene.background = new T.Color();
-    this.camera = new T.PerspectiveCamera(32, 1, kit ? 0.2 : 0.5, 300);
+    this.camera = new T.PerspectiveCamera(32, 1, kit ? 0.2 : 0.5, kit ? 900 : 300);
     this.hemi = new T.HemisphereLight(0xffffff, 0x8a7a66, 1);
     this.sun = new T.DirectionalLight(0xffffff, 2);
     this.sun.position.set(14, 26, 12); this.sun.castShadow = true;
@@ -158,7 +158,7 @@ export class World {
     this.hemi.intensity = on ? 2.3 : 1.7; this.hemi.color.set(on ? 0x8fb2d8 : 0xffffff);
     this.sun.intensity = on ? 0.7 : 2.3; this.sun.color.set(on ? 0x9dbcf0 : 0xfff1d8);
     this.live.pools.forEach(p => { p.visible = on; });
-    if (this.kit) { this.kit.setNight(on, this.hemi); this.film.night.value = on ? 1 : 0; this.film.expo.value = on ? 1.6 : 1.02; }
+    if (this.kit) { this.kit.setNight(on, this.hemi); this.film.night.value = on ? 1 : 0; this.film.expo.value = on ? 1.5 : 1.42; }
     this.live.sky.color.set(on ? 0x1d3b57 : 0xcdeaf0);
   }
 
@@ -292,7 +292,7 @@ export class World {
     const o = w.about ||= {}, p = w.root.position, V = (x, y, z) => new T.Vector3(x, y, z);
     if (w.aboutFor !== w.spot) {
       w.aboutFor = w.spot; for (const k in o) delete o[k];
-      if (w.kind === 'desk') { const s = w.desk.seat; o.screen = V(s.x - 1.06, 1.27, s.z); o.keys = V(s.x - 0.57, 0.77, s.z); }
+      if (w.kind === 'desk') { const s = w.desk.seat; o.screen = V(s.x - 1.1, 1.2, s.z); o.keys = V(s.x - 0.57, 0.77, s.z); }
       else if (w.here === 'web') { const g = V(-14.4, 1.5, -0.4), to = V(w.spot.x, 1.5, w.spot.z).sub(g); if (Math.abs(to.z) < 1.9) o.touch = g.clone().addScaledVector(to.normalize(), 1.17); o.point = o.touch ? g : V(-17.8, 2, -1.2); }
       else if (w.here === 'planning') o.point = V(0, 2, -11.8); else if (w.here === 'terminal') o.point = V(w.spot.x, 1.5, -11); else if (w.here === 'library') o.point = V(w.spot.x, 1.5, -11.6);
       else if (w.here === 'connectors') o.point = V(17.6, 1.4, w.spot.z); else if (w.here === 'dispatch') o.point = V(17.3, 1.5, 8.3); else if (w.here === 'desk') { const b = this.workers.get(w.data.parent)?.desk; if (b) o.point = V(b.seat.x - 1.2, 1.2, b.seat.z); }
@@ -389,6 +389,7 @@ export class World {
     const shake = this.kick > 0.02 ? (this.kick *= Math.exp(-real * 9)) * 0.07 : 0, away = Math.sin(this.time * 70) * shake;
     this.camera.position.y += away;
     if (this.film) {
+      this.kit.interior.view(this.camera);
       const f = this.film, who = this.workers.get(this.selected);
       f.focus.value = who ? this.camera.position.distanceTo(who.root.position) : 0; f.heat.value += ((busy.terminal ? 1 : 0.3) * (calm ? 0 : 1) - f.heat.value) * Math.min(1, dt * 2);
       this.kit.before(calm ? 0 : dt, this.camera.position.distanceTo(this.controls.target), calm, this.renderer.getDrawingBufferSize(this.size2 ||= new T.Vector2()), performance.now() - (this.touched || 0) < 400);
@@ -451,6 +452,8 @@ export class World {
       }
       it.y = Math.max(th + 4, it.y);
       placed.push({ x: it.x, y: it.y, tw, th });
+      const far = it.w.root.position.distanceTo(this.camera.position), base = Math.max(24, this.camera.position.distanceTo(this.controls.target));
+      it.w.el.style.opacity = it.w.id === this.selected || it.w.data.status === 'waiting' ? 1 : T.MathUtils.clamp(1.75 - far / base * 0.72, 0.45, 1).toFixed(2);
       it.w.el.style.transform = `translate(${Math.round(it.x - tw / 2)}px, ${Math.round(it.y - th)}px)`;
     }
   }

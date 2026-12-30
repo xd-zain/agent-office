@@ -33,20 +33,20 @@ export const NOISE = /* glsl */`
 export async function loadKit(level) {
   const tl = new T.TextureLoader(), gl = new GLTFLoader();
   const tex = async (name, repeat, srgb) => {
-    const t = await tl.loadAsync(`assets/${name}.jpg`);
-    t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.setScalar(repeat); t.anisotropy = 4;
+    const t = await tl.loadAsync(`assets/${name}`);
+    t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.setScalar(repeat); t.anisotropy = 16;
     if (srgb) t.colorSpace = T.SRGBColorSpace;
     return t;
   };
-  const set = async (id, repeat, names) => Object.fromEntries(await Promise.all(names.map(async n => [n, await tex(`${id}/${n}`, repeat, n === 'color')])));
-  const [floor, brick, cloth, plant, cactus, bust, sky] = await Promise.all([
-    set('wood_floor', 1 / 3, ['color', 'normal', 'arm']), set('red_brick', 1 / 2.4, ['color', 'normal', 'arm', 'height']),
+  const set = async (id, repeat, names) => Object.fromEntries(await Promise.all(names.map(async n => [n, await tex(`${id}/${n}.${id === 'hessian_230' ? 'jpg' : 'webp'}`, repeat, n === 'color')])));
+  const [floor, oak, plaster, carpet, cloth, plant, cactus, bust, sky] = await Promise.all([
+    set('oak_floor', 1 / 2.4, ['color', 'normal', 'arm']), set('oak', 1 / 1.6, ['color', 'normal', 'arm']), set('plaster', 1 / 2.6, ['normal', 'arm']), set('carpet', 1 / 0.9, ['normal', 'arm', 'color']),
     set('hessian_230', 1.6, ['normal', 'arm']),
     ...['potted_plant_02', 'potted_plant_04', 'marble_bust_01'].map(i => gl.loadAsync(`assets/${i}/${i}.gltf`)),
     new HDRLoader().loadAsync('assets/lebombo_1k.hdr'),
   ]);
   const baked = await Promise.all(['day', 'night'].map(n => fetch(`assets/light-${n}.bin`).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(`light-${n}.bin is missing`))))).catch(e => { console.error(e); return null; });
-  const kit = new Kit(level, { floor, brick, cloth, plant, cactus, bust, sky, baked });
+  const kit = new Kit(level, { floor, oak, plaster, carpet, cloth, plant, cactus, bust, sky, baked });
   kit.humans = await new People(kit).load();
   return kit;
 }
@@ -87,10 +87,9 @@ class Kit {
     let m;
     switch (old.name) {
       case 'floor': m = this.floor(); break;
-      case 'wall': m = this.wall(color); break;
       case 'wood':
         m = this.physical({ color: 0xffd9ae, map: a.floor.color, ...arm(a.floor), clearcoat: 0.55, clearcoatRoughness: 0.18 }); this.screenGlow(m); break;
-      case 'rug': m = this.physical({ ...c, ...arm(a.cloth), normalScale: new T.Vector2(1.4, 1.4), envMapIntensity: 0.6 }); break;
+      case 'rug': m = this.physical({ color: color.clone().lerp(new T.Color(0x8d8a84), color.r > 0.7 ? 0.08 : 0.3), map: a.carpet.pale ||= this.pale(a.carpet.color), ...arm(a.carpet), normalScale: new T.Vector2(1.6, 1.6), envMapIntensity: 0.4, sheen: 0.4, sheenRoughness: 0.7 }); break;
       case 'fabric': m = this.physical({ ...c, ...arm(a.cloth), sheen: 0.5, sheenRoughness: 0.6, sheenColor: new T.Color(0xfff2dc) }); break;
       case 'metal': m = this.physical({ ...c, roughness: 0.25, metalness: 0.9 }); break;
       case 'books': m = this.physical({ ...c, roughness: 0.6 }); break;
@@ -105,11 +104,19 @@ class Kit {
     return m;
   }
 
+  // The carpet scan, lightened to a neutral weave so each area can have its own colour.
+  pale(t) {
+    const i = t.image, c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, c.width, c.height), p = d.data; let sum = 0;
+    for (let k = 0; k < p.length; k += 4) sum += p[k] + p[k + 1] + p[k + 2]; const mean = sum / (p.length / 4 * 3);
+    for (let k = 0; k < p.length; k += 4) { const v = Math.min(255, 205 * (0.35 + 0.65 * (p[k] + p[k + 1] + p[k + 2]) / 3 / mean)); p[k] = p[k + 1] = p[k + 2] = v; }
+    g.putImageData(d, 0, 0); const o = new T.CanvasTexture(c); o.wrapS = o.wrapT = T.RepeatWrapping; o.repeat.copy(t.repeat); o.anisotropy = 16; o.colorSpace = T.SRGBColorSpace; return o;
+  }
+
   // Varnished boards: scanned wood, worn patches from procedural noise, mirror reflections.
   floor() {
     const f = this.assets.floor;
-    const m = this.physical({ map: f.color, normalMap: f.normal, roughnessMap: f.arm, aoMap: f.arm, roughness: 0.85, normalScale: new T.Vector2(0.8, 0.8),
-      clearcoat: 0.6, clearcoatRoughness: 0.2, envMapIntensity: this.cinema ? 0.45 : 0.8, color: 0xffe9d2 });
+    const m = this.physical({ map: f.color, normalMap: f.normal, roughnessMap: f.arm, aoMap: f.arm, roughness: 0.8, normalScale: new T.Vector2(0.7, 0.7),
+      clearcoat: 0.35, clearcoatRoughness: 0.28, envMapIntensity: this.cinema ? 0.45 : 0.8, color: 0xf6e9d8 });
     const u = this.mirror;
     patch(m, 'floor', s => {
       Object.assign(s.uniforms, { tMirror: u.map, mMirror: u.matrix, mirrorOn: u.on });
@@ -118,40 +125,14 @@ class Kit {
       after(s, 'fragmentShader', 'common', `uniform sampler2D tMirror; uniform float mirrorOn; varying vec4 vMir; varying vec3 vWp; ${NOISE}`);
       after(s, 'fragmentShader', 'roughnessmap_fragment', `
         float wear = fbm(vWp.xz * .55); roughnessFactor = clamp(roughnessFactor * mix(.65, 1.35, wear), .08, 1.);
-        diffuseColor.rgb *= mix(.86, 1.08, fbm(vWp.xz * 1.7 + 9.));`);
+        diffuseColor.rgb *= mix(.93, 1.05, fbm(vWp.xz * 1.2 + 9.));`);
       s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
         if (mirrorOn > .5) {
           vec2 muv = vMir.xy / vMir.w + (normal - normalize(vNormal)).xy * .035;
           float fres = .05 + .95 * pow(1. - saturate(dot(normal, normalize(vViewPosition))), 5.);
-          outgoingLight += min(textureLod(tMirror, muv, roughnessFactor * 4. + .6).rgb, vec3(1.8)) * fres * mix(1.5, .5, wear);
+          outgoingLight += min(textureLod(tMirror, muv, roughnessFactor * 4. + .6).rgb, vec3(1.8)) * fres * mix(1., .35, wear);
         }
         #include <opaque_fragment>`);
-    });
-    return m;
-  }
-
-  // Painted brick with parallax occlusion mapping: the height scan is marched so joints sink in.
-  wall(color) {
-    const b = this.assets.brick;
-    const m = this.physical({ color, map: b.color, normalMap: b.normal, roughnessMap: b.arm, aoMap: b.arm, roughness: 0.85, normalScale: new T.Vector2(1.2, 1.2) });
-    patch(m, 'wall', s => {
-      s.uniforms.tHeight = { value: b.height };
-      after(s, 'fragmentShader', 'uv_pars_fragment', `
-        uniform sampler2D tHeight; vec2 pUv; vec2 flatUv() { return vMapUv; }
-        #define vMapUv pUv
-        #define vNormalMapUv pUv
-        #define vRoughnessMapUv pUv
-        #define vAoMapUv pUv`);
-      s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `
-        { vec2 uv0 = flatUv(); vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition), N = normalize(vNormal);
-          vec2 sx = dFdx(uv0), sy = dFdy(uv0); vec3 px = cross(dy, N), py = cross(N, dx);
-          vec3 TT = normalize(px * sx.x + py * sy.x), BB = normalize(px * sx.y + py * sy.y), V = normalize(vViewPosition);
-          vec3 vt = vec3(dot(V, TT), dot(V, BB), max(.25, dot(V, N)));
-          vec2 stepUv = -vt.xy / vt.z * .075 / 2.4 / 12.; float layer = 1., h = textureGrad(tHeight, uv0, sx, sy).r, ph = h; vec2 q = uv0;
-          for (int i = 0; i < 12 && h < layer; i++) { ph = h - layer; q += stepUv; layer -= 1. / 12.; h = textureGrad(tHeight, q, sx, sy).r; }
-          float a = h - layer; pUv = mix(q, q - stepUv, clamp(a / max(.0001, a - min(ph, 0.)), 0., 1.)); }
-        #include <map_fragment>
-        diffuseColor.rgb = diffuse * clamp(dot(sampledDiffuseColor.rgb, vec3(.33)) * 7.5, .35, 2.4);`);
     });
     return m;
   }
@@ -277,24 +258,6 @@ class Kit {
     return g;
   }
   metres(g) { return Kit.metres(g); }
-
-  // The west wall with real openings, so sunlight falls through them.
-  windowWall(depth, wallMat, frameMat) {
-    const s = new T.Shape([[-depth / 2, 0], [depth / 2, 0], [depth / 2, 3.6], [-depth / 2, 3.6]].map(v => new T.Vector2(...v)));
-    const out = [];
-    for (const z of WINDOWS) {
-      const h = new T.Path([[-1.15, 1.35], [-1.15, 2.85], [1.15, 2.85], [1.15, 1.35]].map(([x, y]) => new T.Vector2(-z + x, y)));
-      s.holes.push(h);
-      for (const [w, hh, dz, y] of [[2.5, 0.1, 0, 1.35], [2.5, 0.1, 0, 2.85], [0.1, 1.5, -1.15, 2.1], [0.1, 1.5, 1.15, 2.1], [0.06, 1.5, 0, 2.1], [2.3, 0.05, 0, 2.1]]) {
-        const f = new T.Mesh(new T.BoxGeometry(0.16, hh, w), frameMat); f.position.set(-18.1, y, z + dz); out.push(f);
-      }
-    }
-    const g = new T.ExtrudeGeometry(s, { depth: 0.3, bevelEnabled: false });
-    g.rotateY(Math.PI / 2); g.translate(-18.3, 0, 0);
-    out.push(new T.Mesh(g, wallMat));
-    for (const o of out) o.castShadow = o.receiveShadow = true;
-    return out;
-  }
 
   // ---------- scanned and scattered things ----------
 
@@ -446,7 +409,7 @@ class Kit {
     this.csm.lightDirection.copy(on ? new T.Vector3(0.16, -1, -0.12).normalize() : SUN);
     for (const l of this.lights) { l.intensity = k; l.color.copy(on ? kelvin(4000, 4400) : kelvin(5000)); l.shadow.radius = on ? 7 : 3.5; }
     this.room.setNight(on);
-    this.sunPower.value = on ? 0.2 : k; hemi.intensity = this.assets.baked ? 0 : 0.6; this.scene.environmentIntensity = on ? 0.35 : 0.75;
+    this.sunPower.value = on ? 0.2 : k; hemi.intensity = this.assets.baked ? 0 : 0.6; this.scene.environmentIntensity = on ? 0.35 : 0.75; if (this.interior?.night) this.interior.night.value = on ? 1 : 0;
   }
 
   before(dt, dist, calm, size, moving) {

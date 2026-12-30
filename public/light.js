@@ -5,7 +5,7 @@ import * as T from './vendor/three.module.js';
 import { LightProbeGridWebGL } from './vendor/LightProbeGridWebGL.js';
 
 export const GRID = [18, 5, 12];
-const SIZE = [35.8, 4.5, 23.8], LAYERS = 7 * (GRID[2] + 2);
+const SIZE = [35.8, 3.5, 23.8], LAYERS = 7 * (GRID[2] + 2);
 
 // Colour of a lamp from its temperature in kelvin (Tanner Helland's fit), as linear light.
 function blackbody(k) {
@@ -40,7 +40,7 @@ export class RoomLight {
     // Neutral 4000 K ceiling panels. They face down, so from above you look straight past them.
     this.panel = new T.MeshBasicMaterial({ color: kelvin(4000) }); this.panels = [];
     const pg = new T.PlaneGeometry(2.4, 0.6).rotateX(Math.PI / 2);
-    for (const [x, z] of [[-13, -8], [-9, -8], [-2, -8.6], [2, -8.6], [11, -8.6], [15, -8.6], [-14.2, -1], [-4, -4], [0.2, -4], [4.4, -4], [-4, 0], [0.2, 0], [4.4, 0], [14, -1.6], [14, 2], [-1, 6], [3.5, 6], [8, 6], [14, 8.2], [1, 10], [5, 10]]) this.panels.push(add(pg, this.panel, x, 4.35, z));
+    for (const [x, z] of [[-13, -8], [-9, -8], [-2, -8.6], [2, -8.6], [11, -8.6], [15, -8.6], [-14.2, -1], [-4, -4], [0.2, -4], [4.4, -4], [-4, 0], [0.2, 0], [4.4, 0], [14, -1.6], [14, 2], [-1, 6], [3.5, 6], [8, 6], [14, 8.2], [1, 10], [5, 10]]) this.panels.push(add(pg, this.panel, x, 3.58, z));
 
     // Lamps light the room through the bake: these small bulbs are what the probes see.
     this.bulb = new T.MeshBasicMaterial({ color: kelvin(3000) });
@@ -59,7 +59,7 @@ export class RoomLight {
   setNight(on) {
     this.night = on;
     const white = on ? 4400 : 5400;
-    this.panel.color.copy(kelvin(4000, white)).multiplyScalar(on ? 13 : 1.6);
+    this.panel.color.copy(kelvin(4000, white)).multiplyScalar(on ? 13 : 9);
     this.bulb.color.copy(kelvin(3000, white)).multiplyScalar(on ? 90 : 6);
     if (this.baked) { this.grid.texture = this.baked[on ? 1 : 0]; this.grid.intensity = 1; }
   }
@@ -68,7 +68,7 @@ export class RoomLight {
   update(workers, camera) {
     const on = [...workers.values()].filter(w => w.desk && w.desk.owner === w.id && w.desk.on?.startsWith('on'))
       .sort((a, b) => a.root.position.distanceToSquared(camera.position) - b.root.position.distanceToSquared(camera.position));
-    this.kit.glow.value.forEach((g, i) => { const w = on[i]; if (w) g.set(w.desk.seat.x - 0.84, 1.3, w.desk.seat.z, this.night ? 0.8 : 0.25); else g.w = 0; });
+    this.kit.glow.value.forEach((g, i) => { const w = on[i]; if (w) g.set(w.desk.seat.x - 1.08, 1.2, w.desk.seat.z, this.night ? 0.8 : 0.25); else g.w = 0; });
   }
 
   // Used by tools/bake.mjs only.
@@ -77,7 +77,7 @@ export class RoomLight {
     s.traverse(o => { if (o.isSkinnedMesh || (o.isInstancedMesh && o.geometry.attributes.position.count > 20000) || o.userData.noBake) hide(o); });
     kit.mirror.on.value = 0;
     const env = s.environment, bg = s.background, grid = this.grid; s.environment = null; kit.glow.value.forEach(g => { g.w = 0; });
-    s.background = night ? new T.Color(0x070d18) : kit.assets.sky; s.backgroundIntensity = night ? 1 : 0.9;
+    kit.interior.night.value = night ? 1 : 0; kit.interior.cut.forEach(([l]) => l.forEach(o => { o.visible = true; })); s.background = night ? new T.Color(0x070d18) : new T.Color(1.5, 1.66, 1.85); s.backgroundIntensity = night ? 1 : 0.9;
     const keep = kit.lights.map(l => [l, l.position.clone(), l.target.position.clone(), l.shadow.camera.clone()]);
     for (const l of kit.lights) {                         // one fixed shadow box around the whole room
       l.target.position.set(0, 0, 0); l.position.copy(kit.csm.lightDirection).multiplyScalar(-60);
@@ -86,7 +86,7 @@ export class RoomLight {
     s.updateMatrixWorld(true); grid.visible = true; grid.intensity = 1;
     const total = GRID[0] * GRID[1] * GRID[2], step = 60;      // small batches keep the computer responsive
     for (let pass = 0; pass <= 2; pass++) for (let start = 0; start < total; start += step) {
-      grid.bake(renderer, s, { cubemapSize: 16, near: 0.05, far: 80, start, count: Math.min(step, total - start), pass });
+      grid.bake(renderer, s, { cubemapSize: 16, near: 0.05, far: 700, start, count: Math.min(step, total - start), pass });
       renderer.getContext().finish(); report(`pass ${pass + 1} of 3, ${Math.min(total, start + step)} of ${total} points`);
       await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
     }

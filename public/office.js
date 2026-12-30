@@ -3,6 +3,7 @@ import * as T from './vendor/three.module.js';
 import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { Nav } from './nav.js';
+import { Interior } from './interior.js';
 
 export const W = 36, D = 24;
 const N = Math.PI, E = Math.PI / 2, WEST = -Math.PI / 2, S = 0;
@@ -39,7 +40,7 @@ function mat(color, { map, ...o } = {}) {
 function mergeStill(scene, skip, kit) {
   const groups = new Map();
   for (const o of [...scene.children]) {
-    if (!o.isMesh || o.isInstancedMesh || skip.includes(o) || o.material.transparent) continue;
+    if (!o.isMesh || o.isInstancedMesh || skip.includes(o) || o.userData.keep || o.material.transparent) continue;
     const k = o.material.uuid + o.castShadow;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(o);
@@ -95,9 +96,10 @@ export function buildOffice(scene, kit) {
   put(new T.BoxGeometry(W, 0.04, D), boards, 0, 0, 0, 0, false);
 
   // walls (the two sides nearest you are left open)
-  box(W + 0.6, 3.6, 0.3, wallM, 0, 0, -D / 2 - 0.15, 0.04);
-  if (kit) scene.add(...kit.windowWall(D + 0.3, wallM, pale)); else box(0.3, 3.6, D + 0.3, wallM, -W / 2 - 0.15, 0, 0, 0.04);
-  box(0.3, 0.5, D + 0.3, wallM, W / 2 + 0.15, 0, 0, 0.04);
+  const inside = kit ? kit.interior = new Interior(kit, scene) : null;
+  if (kit) { inside.shell(W, D); inside.city(); } else {
+    box(W + 0.6, 3.6, 0.3, wallM, 0, 0, -D / 2 - 0.15, 0.04); box(0.3, 3.6, D + 0.3, wallM, -W / 2 - 0.15, 0, 0, 0.04); box(0.3, 0.5, D + 0.3, wallM, W / 2 + 0.15, 0, 0, 0.04);
+  }
   const sky = new T.MeshBasicMaterial({ color: 0xbfe3ea });
   live.sky = sky;
   const windowAt = (x, z, ry) => {
@@ -105,14 +107,13 @@ export function buildOffice(scene, kit) {
     put(rbox(2.3, 1.5, 0.12), sky, x, 2.1, z, ry, false);
     put(rbox(0.06, 1.5, 0.14), pale, x, 2.1, z, ry, false);
   };
-  if (!kit) for (const z of [6, 9.6, -7]) windowAt(-W / 2 + 0.02, z, E);
-  windowAt(6, -D / 2 + 0.02, 0);
+  if (!kit) { for (const z of [6, 9.6, -7]) windowAt(-W / 2 + 0.02, z, E); windowAt(6, -D / 2 + 0.02, 0); }
 
   // coloured floor areas with painted names
   const area = (name, sub, color, x, z, w, d, lx, lz, dark) => {
     const rug = mat(color); rug.name = 'rug';
     put(rbox(w, 0.05, d, 0.02), rug, x, 0.025, z, 0, false);
-    const tx = canvasTexture(1024, 256), g = tx.g;
+    const tx = canvasTexture(kit ? 2048 : 1024, kit ? 512 : 256), g = tx.g; if (kit) { g.scale(2, 2); tx.t.anisotropy = 16; }
     g.fillStyle = dark ? '#1d282d' : '#ffffff';
     g.font = `700 104px ${FONT}`; g.fillText(name, 8, 118);
     g.globalAlpha = 0.85; g.font = `400 58px ${FONT}`; g.fillText(sub, 10, 200);
@@ -148,7 +149,7 @@ export function buildOffice(scene, kit) {
   nav.block(-12.7, -11.6, 9.6, 0.9);
 
   // planning board
-  const board = canvasTexture(1400, 560); live.board = board;
+  const board = canvasTexture(kit ? 2800 : 1400, kit ? 1120 : 560); if (kit) { board.g.scale(2, 2); board.t.anisotropy = 16; } board.w = 1400; board.h = 560; live.board = board;
   box(7.4, 3, 0.12, pale, 0, 0.55, -11.85);
   const bp = put(new T.PlaneGeometry(7.1, 2.75), new T.MeshBasicMaterial({ map: board.t, toneMapped: false }), 0, 2.05, -11.77, 0, false);
   nav.block(0, -11.8, 7.4, 0.5);
@@ -171,7 +172,7 @@ export function buildOffice(scene, kit) {
   box(4.4, 2.4, 0.08, glass, 15.6, 0, -6.2, 0.02, false); nav.block(15.6, -6.2, 4.4, 0.2);
 
   // web room: globe and wall screen
-  const wallScreen = canvasTexture(1200, 480); live.wall = wallScreen;
+  const wallScreen = canvasTexture(kit ? 2400 : 1200, kit ? 960 : 480); if (kit) { wallScreen.g.scale(2, 2); wallScreen.t.anisotropy = 16; } live.wall = wallScreen;
   put(rbox(6.2, 2.6, 0.12), ink, -17.9, 2, -1.2, E, false);
   const ws = put(new T.PlaneGeometry(5.95, 2.38), new T.MeshBasicMaterial({ map: wallScreen.t, toneMapped: false }), -17.8, 2, -1.2, E, false);
   const map = canvasTexture(512, 256);
@@ -196,6 +197,7 @@ export function buildOffice(scene, kit) {
 
   // break area
   const sofa = (x, z, len, along, back) => {
+    if (kit) { nav.block(x, z, along === 'z' ? 1.1 : len, along === 'z' ? len : 1.1); inside.sofa(x, z, along === 'z' ? 6.4 : 6.4, along === 'z' ? (back[0] < 0 ? E : WEST) : N); return; }
     const m = mat(0xe3d3b8); m.name = 'fabric'; const [w, d] = along === 'z' ? [1.1, len] : [len, 1.1];
     box(w, 0.42, d, m, x, 0.05, z, 0.12);
     const [bx, bz] = back;
@@ -203,8 +205,10 @@ export function buildOffice(scene, kit) {
     nav.block(x, z, w, d);
   };
   sofa(-16.6, 7, 6.6, 'z', [-1, 0]); sofa(-7.4, 7, 6.6, 'z', [1, 0]); sofa(-12, 11.2, 6.4, 'x', [0, 1]);
+  if (kit) inside.table(-12, 8.2); else {
   put(new T.CylinderGeometry(1.1, 1.1, 0.1, 36), wood, -12, 0.5, 8.2); put(new T.CylinderGeometry(0.12, 0.4, 0.45, 16), ink, -12, 0.23, 8.2);
   for (const [x, z] of [[-12.5, 8], [-11.6, 8.6], [-11.8, 7.6]]) put(new T.CylinderGeometry(0.09, 0.07, 0.16, 14), pale, x, 0.63, z);
+  }
   nav.block(-12, 8.2, 2, 2);
 
   // agent dock: lift doors
@@ -234,6 +238,12 @@ export function buildOffice(scene, kit) {
   function addDesk(i) {
     if (desks[i]) return desks[i];
     const { x, z } = deskAt(i), had = scene.children.length, low = kit ? -0.09 : 0, sx = kit ? 0.87 : 1.05;   // real desk and chair heights for real people
+    if (kit) {
+      inside.placeDesk(x, z, x + sx, i); if (i > 11) inside.finishDesks();
+      const scr = canvasTexture(512, 240), sm = new T.MeshBasicMaterial({ map: scr.t }); sm.color.setScalar(1.5);
+      const p = put(new T.PlaneGeometry(0.89, 0.415), sm, x - 0.239, 1.2, z, E, false); p.castShadow = false; nav.block(x, z, 1, 2);
+      return desks[i] = { i, scr, on: null, seat: { x: x + sx, z, r: WEST } };
+    }
     box(1, 0.07, 2, wood, x, 0.76 + low, z, 0.03);
     for (const [a, c] of [[-.42, -.9], [.42, -.9], [-.42, .9], [.42, .9]]) box(0.07, 0.76 + low, 0.07, ink, x + a, 0, z + c, 0.02);
     const scr = canvasTexture(192, 112), sm = new T.MeshBasicMaterial({ map: scr.t, toneMapped: false });
@@ -250,6 +260,7 @@ export function buildOffice(scene, kit) {
     return desks[i] = { i, scr, on: null, seat: { x: x + sx, z, r: WEST } };
   }
   for (let i = 0; i < 12; i++) addDesk(i);
+  inside?.finishDesks();
 
   // warm pools of light on the floor, shown at night
   const glow = canvasTexture(128, 128), gr = glow.g.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -275,7 +286,7 @@ export function buildOffice(scene, kit) {
 // ---------- drawings on screens ----------
 
 export function drawDesk(desk, color, seed) {
-  const { g, t } = desk.scr;
+  const { g, t, c } = desk.scr; g.setTransform(c.width / 192, 0, 0, c.height / 112, 0, 0);
   g.fillStyle = color ? '#10222a' : '#26343a'; g.fillRect(0, 0, 192, 112);
   if (color) {
     g.fillStyle = color; g.fillRect(0, 0, 192, 12);
@@ -290,8 +301,8 @@ export function drawDesk(desk, color, seed) {
 
 const fit = (g, s, w) => { if (g.measureText(s).width <= w) return s; while (s && g.measureText(s + '…').width > w) s = s.slice(0, -1); return s + '…'; };
 
-export function drawBoard({ g, t, c }, agent) {
-  g.fillStyle = '#f7f8f4'; g.fillRect(0, 0, c.width, c.height);
+export function drawBoard({ g, t }, agent) {
+  g.fillStyle = '#f7f8f4'; g.fillRect(0, 0, 1400, 560);
   g.fillStyle = '#1d282d'; g.font = `700 50px ${FONT}`;
   g.fillText(fit(g, agent ? agent.name : 'No plan on the board', 1300), 44, 74);
   if (agent) {
@@ -309,8 +320,8 @@ export function drawBoard({ g, t, c }, agent) {
   t.needsUpdate = true;
 }
 
-export function drawWall({ g, t, c }, lines) {
-  g.fillStyle = '#0f2738'; g.fillRect(0, 0, c.width, c.height);
+export function drawWall({ g, t }, lines) {
+  g.fillStyle = '#0f2738'; g.fillRect(0, 0, 1200, 480);
   g.fillStyle = '#8fd0ff'; g.font = `700 54px ${FONT}`; g.fillText(lines.length ? 'On the web now' : 'Nobody is browsing', 50, 92);
   g.fillStyle = '#ffffff'; g.font = `400 46px ${FONT}`;
   lines.slice(0, 5).forEach((l, i) => g.fillText(fit(g, l, 1100), 50, 180 + i * 66));

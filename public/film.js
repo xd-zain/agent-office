@@ -58,13 +58,13 @@ export class Film {
       uniform vec3 cam, sun; uniform float time, night; uniform sampler3D tCloud; uniform float win[3];
       float sunAt(vec3 p){ float t = (p.x + 18.) / sun.x; if (t < 0.) return 0.; float y = p.y - sun.y * t, z = p.z - sun.z * t;
         if (y > 3.6) return .008; float s = 0.;
-        for (int i = 0; i < 3; i++) s += smoothstep(1.2, 1.05, abs(z - win[i])) * smoothstep(.8, .66, abs(y - 2.1)) * smoothstep(.02, .06, abs(z - win[i]));
+        for (int i = 0; i < 3; i++) s += smoothstep(1.5, 1.4, abs(z - win[i])) * smoothstep(1.3, 1.2, abs(y - 1.85)) * smoothstep(.015, .05, abs(abs(z - win[i]) - .5));
         return s; }
       float lamp(vec3 p, vec2 c){ float h = 4.6 - p.y; return smoothstep(h * .55 + .1, h * .2, length(p.xz - c)) / (1. + h * h * .35) * step(0., h); }
       vec2 box(vec3 o, vec3 d, vec3 a, vec3 b){ vec3 i = 1. / d, x = (a - o) * i, y = (b - o) * i, mn = min(x, y), mx = max(x, y); return vec2(max(max(mn.x, mn.y), mn.z), min(min(mx.x, mx.y), mx.z)); }
       void main(){ float dep = texture2D(tDepth, u).r; vec3 e = worldAt(u, dep), rd = e - cam; float len = length(rd); rd /= len; if (dep >= 1.) len = 200.;
         float j = ign(gl_FragCoord.xy + fract(time) * 60.), tr = 1.; vec3 li = vec3(0.);
-        vec2 b = box(cam, rd, vec3(-18., 0., -12.), vec3(18., 4.8, 12.)); b.x = max(b.x, 0.); b.y = min(b.y, len);
+        vec2 b = box(cam, rd, vec3(-18., 0., -12.), vec3(18., 3.6, 12.)); b.x = max(b.x, 0.); b.y = min(b.y, len);
         if (b.y > b.x) { float st = (b.y - b.x) / 20.;
           for (int i = 0; i < 20; i++) { vec3 p = cam + rd * (b.x + st * (float(i) + j));
             float n = texture(tCloud, p * .11 + vec3(time * .012, 0., time * .007)).r, den = (.35 + n * 1.3) * mix(1.15, .45, p.y / 4.8);

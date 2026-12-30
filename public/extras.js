@@ -98,11 +98,11 @@ export class Extras {
     const cloth = kit.assets.cloth, weave = cloth.normal.clone(); weave.repeat.set(5, 9);
     this.cloths = [
       new Cloth(new T.Vector3(-17.62, 3.25, 3.4), 1.35, 2.35, 12, 18, kit.physical({ map: flag.t, normalMap: weave, roughness: 0.8, side: T.DoubleSide, sheen: 0.5 })),
-      new Cloth(new T.Vector3(-17.7, 3.05, -7.75), 1.7, 2.7, 14, 16, kit.physical({ color: 0xf5efe2, transparent: true, opacity: 0.8, roughness: 0.9, side: T.DoubleSide, sheen: 1 }), 0.62),
+      new Cloth(new T.Vector3(-17.7, 3.3, -8.1), 1.7, 3.0, 14, 16, kit.physical({ color: 0xf5efe2, transparent: true, opacity: 0.8, roughness: 0.9, side: T.DoubleSide, sheen: 1 }), 0.62),
     ];
     for (const c of this.cloths) { scene.add(c.mesh); c.mesh.userData.act = h => { c.poke(h.point); }; this.targets.push(c.mesh); }
     add(new T.CylinderGeometry(0.03, 0.03, 1.6, 10), dark, -17.62, 3.26, 3.4).rotation.x = Math.PI / 2;
-    add(new T.CylinderGeometry(0.03, 0.03, 2.9, 10), dark, -17.7, 3.06, -7).rotation.x = Math.PI / 2;
+    add(new T.CylinderGeometry(0.02, 0.02, 3.5, 10), dark, -17.7, 3.32, -7).rotation.x = Math.PI / 2;
 
     // Click targets: pond and plants.
     const water = new T.Mesh(new T.BoxGeometry(2.5, 0.05, 4.4), unseen); water.position.set(10.9, 0.27, 0); scene.add(water);
