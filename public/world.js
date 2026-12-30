@@ -17,7 +17,8 @@ export class World {
     r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap;
     r.toneMapping = kit ? T.NoToneMapping : T.NeutralToneMapping;   // the film pipeline applies ACES itself
     r.shadowMap.autoUpdate = false;
-    this.sharp = this.best = Math.min(devicePixelRatio, kit ? 1 : 1.5); r.setPixelRatio(this.sharp);
+    this.best = kit ? 1 : Math.min(devicePixelRatio, 1.5); this.sharp = kit ? 0.8 : this.best;   // for the realistic levels: share of full sharpness
+    r.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     stage.prepend(r.domElement);
     r.domElement.setAttribute('aria-hidden', 'true');
 
@@ -29,7 +30,7 @@ export class World {
     this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03;
     Object.assign(this.sun.shadow.camera, { left: -22, right: 22, top: 20, bottom: -20, far: 70 });
     this.scene.add(this.hemi);
-    if (kit) { kit.start(r, this.scene, this.camera); dressPeople(kit); this.film = new parts.Film(r, this.scene, this.camera, kit); } else this.scene.add(this.sun);
+    if (kit) { kit.start(r, this.scene, this.camera); dressPeople(kit); this.film = new parts.Film(r, this.scene, this.camera, kit); this.film.quality = this.sharp; } else this.scene.add(this.sun);
 
     Object.assign(this, buildOffice(this.scene, kit));
     this.ring = new T.Mesh(new T.RingGeometry(0.62, 0.78, 40), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 }));
@@ -85,7 +86,7 @@ export class World {
     else if (this.calmFor > 4 * (this.drops || 1)) { next = Math.min(this.best, this.sharp * 1.1); this.calmFor = 0; }
     this.slowFor = pace > 100 && this.sharp <= this.floorSharp ? (this.slowFor || 0) + 1 : 0;
     if (this.kit && this.slowFor > 2) { this.onSlow?.(); this.onSlow = null; }
-    if (Math.abs(next - this.sharp) > 0.01) { this.sharp = next; this.renderer.setPixelRatio(next); }
+    if (Math.abs(next - this.sharp) > 0.01) { this.sharp = next; if (this.film) this.film.quality = next; else this.renderer.setPixelRatio(next); }
   }
 
   resize() {
@@ -144,7 +145,7 @@ export class World {
     this.hemi.intensity = on ? 2.3 : 1.7; this.hemi.color.set(on ? 0x8fb2d8 : 0xffffff);
     this.sun.intensity = on ? 0.7 : 2.3; this.sun.color.set(on ? 0x9dbcf0 : 0xfff1d8);
     this.live.pools.forEach(p => { p.visible = on; });
-    if (this.kit) { this.kit.setNight(on, this.hemi); this.film.night.value = on ? 1 : 0; this.film.expo.value = on ? 1.6 : 1.42; }
+    if (this.kit) { this.kit.setNight(on, this.hemi); this.film.night.value = on ? 1 : 0; this.film.expo.value = on ? 1.6 : 1.02; }
     this.live.sky.color.set(on ? 0x1d3b57 : 0xcdeaf0);
   }
 
@@ -320,7 +321,8 @@ export class World {
     const shake = this.kick > 0.02 ? (this.kick *= Math.exp(-real * 9)) * 0.07 : 0, away = Math.sin(this.time * 70) * shake;
     this.camera.position.y += away;
     if (this.film) {
-      const f = this.film; f.heat.value += ((busy.terminal ? 1 : 0.3) * (calm ? 0 : 1) - f.heat.value) * Math.min(1, dt * 2);
+      const f = this.film, who = this.workers.get(this.selected);
+      f.focus.value = who ? this.camera.position.distanceTo(who.root.position) : 0; f.heat.value += ((busy.terminal ? 1 : 0.3) * (calm ? 0 : 1) - f.heat.value) * Math.min(1, dt * 2);
       this.kit.before(calm ? 0 : dt, this.camera.position.distanceTo(this.controls.target), calm, this.renderer.getDrawingBufferSize(this.size2 ||= new T.Vector2()), performance.now() - (this.touched || 0) < 400);
       f.render([...this.workers.values()].flatMap(w => w.movers), dt, calm);
     } else {

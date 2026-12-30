@@ -266,6 +266,7 @@ export function buildOffice(scene, kit) {
     ws.material.color.setScalar(1.3); live.lift.material.color.multiplyScalar(2.2); leds.material.color.setScalar(3);
     live.pools.forEach(p => { p.material.opacity = 0.3; });
     kit.furnish(nav, plants);
+    live.pools.forEach(p => scene.remove(p)); live.pools = [];
   }
   mergeStill(scene, [live.globe], kit);
   return { nav, live, desks, addDesk };

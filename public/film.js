@@ -1,5 +1,5 @@
-// The film pipeline: ambient occlusion, light in the air, smoke, heat haze, motion blur,
-// bloom, ACES tone mapping, colour grading and edge smoothing.
+// The film pipeline: ambient occlusion, contact shadows, light in the air, steam, heat haze,
+// a touch of depth of field, bloom, ACES tone mapping, colour grading and edge smoothing.
 import * as T from './vendor/three.module.js';
 import { SUN, WINDOWS, NOISE } from './real.js';
 
@@ -32,12 +32,12 @@ export class Film {
     this.main = rt({ depthBuffer: true }); this.main.depthTexture = new T.DepthTexture(4, 4, T.UnsignedIntType);
     this.ao = rt({ type: T.UnsignedByteType }); this.ldr = rt({ type: T.UnsignedByteType });
     this.down = Array.from({ length: 5 }, () => rt());
-    if (this.cinema) { this.air = rt(); this.vel = rt({ depthBuffer: true }); }
+    if (this.cinema) { this.air = rt(); }
     this.quad = new T.Mesh(new T.PlaneGeometry(2, 2)); this.quad.frustumCulled = false; this.flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    const depth = val(this.main.depthTexture), invVP = this.invVP = val(new T.Matrix4()), prevVP = this.prevVP = val(new T.Matrix4());
+    const depth = val(this.main.depthTexture), invVP = this.invVP = val(new T.Matrix4());
     const px = this.px = val(new T.Vector2()), time = kit.time, cloudMap = val(cloud()), cam = this.camPos = val(new T.Vector3()), night = this.night = val(0);
 
-    this.aoMat = mat(`varying vec2 u; ${WORLD} uniform vec2 px; uniform vec3 cam; uniform float scale;
+    this.aoMat = mat(`varying vec2 u; ${WORLD} uniform vec2 px; uniform vec3 cam, toLight; uniform mat4 vp; uniform float scale;
       void main(){ float d = texture2D(tDepth, u).r; if (d >= 1.) { gl_FragColor = vec4(1.); return; }
         vec3 p = worldAt(u, d), r = worldAt(u + vec2(px.x, 0.), texture2D(tDepth, u + vec2(px.x, 0.)).r), l = worldAt(u - vec2(px.x, 0.), texture2D(tDepth, u - vec2(px.x, 0.)).r);
         vec3 t = worldAt(u + vec2(0., px.y), texture2D(tDepth, u + vec2(0., px.y)).r), b = worldAt(u - vec2(0., px.y), texture2D(tDepth, u - vec2(0., px.y)).r);
@@ -46,8 +46,12 @@ export class Film {
         for (int i = 0; i < TAPS; i++) { float f = (float(i) + .5) / float(TAPS), a = a0 + float(i) * 2.4; vec2 q = u + vec2(cos(a), sin(a)) * sqrt(f) * rad * vec2(px.x / px.y, 1.);
           vec3 v = worldAt(q, textureLod(tDepth, q, 0.).r) - p; float len2 = dot(v, v);
           occ += max(0., dot(v, n) / sqrt(len2 + .0001) - .08) * smoothstep(.75, .1, sqrt(len2)); }
-        gl_FragColor = vec4(vec3(clamp(1. - occ * 2.6 / float(TAPS), 0., 1.)), 1.); }`,
-    { tDepth: depth, invVP, px, cam, scale: this.scale = val(1) }, { TAPS: this.cinema ? 12 : 7 });
+        // contact shadow: a short walk through the depth picture towards the light
+        float hit = 0., st = .3 / 7.; vec3 rp = p + n * .012;
+        for (int i = 0; i < 7; i++) { rp -= toLight * -st; vec4 cp = vp * vec4(rp + toLight * st * (ign(gl_FragCoord.xy + 3.) - .5), 1.); vec2 cu = cp.xy / cp.w * .5 + .5; float sd = textureLod(tDepth, cu, 0.).r;
+          vec3 sp = worldAt(cu, sd); float gap = distance(rp, cam) - distance(sp, cam); if (gap > .015 && gap < .22) { hit = 1. - float(i) / 9.; break; } }
+        gl_FragColor = vec4(clamp(1. - occ * 2.4 / float(TAPS), 0., 1.), 1. - hit * smoothstep(0., .25, dot(n, toLight)), 0., 1.); }`,
+    { tDepth: depth, invVP, px, cam, scale: this.scale = val(1), vp: this.vp = val(new T.Matrix4()), toLight: this.toLight = val(new T.Vector3()) }, { TAPS: this.cinema ? 14 : 8 });
 
     // Fog, sunbeams through the windows, lamp cones at night, and steam over the coffee table.
     if (this.cinema) this.airMat = mat(`precision highp sampler3D; varying vec2 u; ${WORLD}
@@ -65,8 +69,7 @@ export class Film {
           for (int i = 0; i < 20; i++) { vec3 p = cam + rd * (b.x + st * (float(i) + j));
             float n = texture(tCloud, p * .11 + vec3(time * .012, 0., time * .007)).r, den = (.35 + n * 1.3) * mix(1.15, .45, p.y / 4.8);
             vec3 c = mix(vec3(1., .86, .62) * sunAt(p) * 2.6 + vec3(.6, .72, .8) * .02, vec3(.45, .62, 1.) * sunAt(p) * .7 + vec3(.2, .3, .45) * .06, night);
-            c += night * vec3(1., .72, .42) * (lamp(p, vec2(-3.6, -2.)) + lamp(p, vec2(4.4, -2.)) + lamp(p, vec2(-12., 7.5)));
-            li += tr * c * den * st * .085; tr *= exp(-den * st * .009); } }
+            li += tr * c * den * st * .045; tr *= exp(-den * st * .003); } }
         vec2 s = box(cam, rd, vec3(-12.75, .55, 7.45), vec3(-11.25, 3.1, 8.95)); s.x = max(s.x, 0.); s.y = min(s.y, len);
         if (s.y > s.x) { float st = (s.y - s.x) / 14.;
           for (int i = 0; i < 14; i++) { vec3 p = cam + rd * (s.x + st * (float(i) + j)); float h = (p.y - .55) / 2.55;
@@ -83,22 +86,7 @@ export class Film {
       void main(){ vec3 c = texture2D(t, u).rgb * 4.; for (int i = 0; i < 4; i++) { float a = float(i) * 1.5708; vec2 d = vec2(cos(a), sin(a)); c += texture2D(t, u + d * s).rgb * 2. + texture2D(t, u + (d + d.yx * vec2(-1., 1.)) * s).rgb; } gl_FragColor = vec4(c / 16., 1.); }`, { t: val(null), s: val(new T.Vector2()) });
     this.upMat.blending = T.AdditiveBlending; this.upMat.transparent = true;
 
-    if (this.cinema) this.velMat = new T.ShaderMaterial({ uniforms: { prevM: val(new T.Matrix4()), prevBones: val(null), prevVP, nowVP: this.nowVP = val(new T.Matrix4()), tDepth: depth, size: this.velSize = val(new T.Vector2()) },
-      vertexShader: `#include <common>
-        #include <skinning_pars_vertex>
-        uniform mat4 prevM, prevVP, nowVP; uniform sampler2D prevBones; varying vec4 a, b;
-        mat4 oldBone(float i){ int j = int(i) * 4, s = textureSize(prevBones, 0).x; ivec2 p = ivec2(j % s, j / s);
-          return mat4(texelFetch(prevBones, p, 0), texelFetch(prevBones, p + ivec2(1, 0), 0), texelFetch(prevBones, p + ivec2(2, 0), 0), texelFetch(prevBones, p + ivec2(3, 0), 0)); }
-        void main(){ vec3 transformed = position; vec4 old = prevM * vec4(position, 1.);
-        #ifdef USE_SKINNING
-          vec4 sv = bindMatrix * vec4(position, 1.); old = oldBone(skinIndex.x) * sv * skinWeight.x + oldBone(skinIndex.y) * sv * skinWeight.y;
-        #endif
-          #include <skinbase_vertex>
-          #include <skinning_vertex>
-          a = nowVP * modelMatrix * vec4(transformed, 1.); b = prevVP * old; gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.); }`,
-      fragmentShader: 'uniform sampler2D tDepth; uniform vec2 size; varying vec4 a, b; void main(){ if (gl_FragCoord.z > texture2D(tDepth, gl_FragCoord.xy / size).r + .0004) discard; gl_FragColor = vec4((a.xy / a.w - b.xy / b.w) * .5, 1., 1.); }' });
-
-    this.mix = mat(`varying vec2 u; ${WORLD} ${NOISE} uniform sampler2D tMain, tAO, tBloom, tAir, tVel; uniform mat4 prevVP; uniform vec2 px; uniform vec3 cam; uniform float time, heat, blur, night, expo;
+    this.mix = mat(`varying vec2 u; ${WORLD} ${NOISE} uniform sampler2D tMain, tAO, tBloom, tAir; uniform vec2 px; uniform vec3 cam; uniform float time, heat, focus, night, expo;
       vec3 aces(vec3 v){ v = mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777) * v; vec3 a = v * (v + .0245786) - .000090537, b = v * (.983729 * v + .4329510) + .238081;
         return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602) * (a / b), 0., 1.); }
       void main(){ vec2 q = u; float d = texture2D(tDepth, u).r; vec3 w = worldAt(u, d);
@@ -107,28 +95,37 @@ export class Film {
         vec3 rd = normalize(w - cam); float th = (-11.1 - cam.z) / rd.z; vec3 hp = cam + rd * th;
         float hm = step(0., th) * step(w.z, -10.95) * smoothstep(8.4, 9.4, hp.x) * smoothstep(17.6, 16.6, hp.x) * smoothstep(2.35, 2.8, hp.y) * smoothstep(5.2, 3., hp.y) * heat;
         q += (vec2(vnoise(hp.xy * vec2(5., 3.5) - vec2(0., time * 3.)), vnoise(hp.xy * vec2(6., 4.) + vec2(9., -time * 3.4))) - .5) * hm * .32 / max(8., distance(cam, hp));
-        vec4 vs = texture2D(tVel, u); vec4 pp = prevVP * vec4(w, 1.); vec2 v = vs.z > .5 ? vs.xy : u - (pp.xy / pp.w * .5 + .5);
-        v *= blur; v *= min(1., .035 / max(length(v), .00001)); vec3 c = vec3(0.); float j = ign(gl_FragCoord.xy) - .5;
-        if (dot(v, v) > px.x * px.x * 2.2) { for (int i = 0; i < 8; i++) c += textureLod(tMain, q + v * ((float(i) + .5 + j) / 8. - .5), 0.).rgb; c /= 8.; } else c = texture2D(tMain, q).rgb;
+        vec3 c = texture2D(tMain, q).rgb;
       #else
         vec3 c = texture2D(tMain, q).rgb;
       #endif
-        if (d < 1.) { vec2 o = px * 2.; float ao = (texture2D(tAO, u + o * vec2(-.5)).r + texture2D(tAO, u + o * vec2(1.5, -.5)).r + texture2D(tAO, u + o * vec2(-.5, 1.5)).r + texture2D(tAO, u + o * vec2(1.5)).r) * .25; ao = mix(ao, 1., step(w.y, -.02)); c *= mix(vec3(.1, .08, .07), vec3(1.), ao); }
+        if (focus > 0.) { float far = distance(w, cam), blurPx = clamp(abs(far - focus) / far * 3.2 - .55, 0., 1.6);
+          if (blurPx > .05) { vec3 s = c * 2.; for (int i = 0; i < 6; i++) { float a = float(i) * 1.047 + .4; s += min(textureLod(tMain, q + vec2(cos(a), sin(a)) * px * blurPx, 0.).rgb, vec3(4.)); } c = s / 8.; } }
+        if (d < 1.) { vec2 o = px * 2.; vec2 sh = (texture2D(tAO, u + o * vec2(-.5)).rg + texture2D(tAO, u + o * vec2(1.5, -.5)).rg + texture2D(tAO, u + o * vec2(-.5, 1.5)).rg + texture2D(tAO, u + o * vec2(1.5)).rg) * .25; float ao = sh.r; ao = mix(ao, 1., step(w.y, -.02)); c *= mix(vec3(.12, .1, .09), vec3(1.), ao) * mix(.62, 1., sh.g); }
       #ifdef CINEMA
         vec4 air = (texture2D(tAir, u + px * vec2(-1.)) + texture2D(tAir, u + px * vec2(3., -1.)) + texture2D(tAir, u + px * vec2(-1., 3.)) + texture2D(tAir, u + px * vec2(3.))) * .25; c = c * air.a + air.rgb;
       #endif
         // height fog: thickest at the floor, solved exactly along the ray
         { vec3 fr = normalize(w - cam); float y0 = clamp(w.y, 0., 3.), inside = step(abs(w.x), 18.4) * step(abs(w.z), 12.4) * step(d, .99999);
-          float od = (exp(-1.5 * y0) - exp(-4.5)) / 1.5 / max(.18, abs(fr.y)); c = mix(c, mix(vec3(.62, .66, .64), vec3(.05, .08, .14), night), (1. - exp(-od * .055)) * inside); }
-        c += texture2D(tBloom, u).rgb * mix(.16, .3, night);
+          float od = (exp(-1.5 * y0) - exp(-4.5)) / 1.5 / max(.18, abs(fr.y)); c = mix(c, mix(vec3(.6, .62, .6), vec3(.12, .11, .1), night), (1. - exp(-od * .014)) * inside); }
+        c += texture2D(tBloom, u).rgb * mix(.07, .1, night);
         c = aces(c * expo);
         // grade: cool shadows, warm highlights, a little extra contrast and colour
-        float l = dot(c, vec3(.2126, .7152, .0722)); c = mix(vec3(l), c, 1.14); c += mix(vec3(-.008, .002, .014), vec3(.018, .006, -.014), smoothstep(0., .7, l));
-        c = mix(c, c * c * (3. - 2. * c), .22); vec2 vg = (u - .5) * 1.1; c *= 1. - dot(vg, vg) * .32;
+        float l = dot(c, vec3(.2126, .7152, .0722)); c = mix(vec3(l), c, 1.02); c += mix(vec3(-.003, .001, .005), vec3(.007, .002, -.006), smoothstep(0., .7, l));
+        c = mix(c, c * c * (3. - 2. * c), .1); vec2 vg = (u - .5) * 1.1; c *= 1. - dot(vg, vg) * .14;
         c = mix(c * 12.92, 1.055 * pow(max(c, 0.), vec3(.41667)) - .055, step(.0031308, c));
         gl_FragColor = vec4(c + (ign(gl_FragCoord.xy + 5.) - .5) / 128., 1.); }`,
-    { tMain: val(this.main.texture), tAO: val(this.ao.texture), tBloom: val(this.down[0].texture), tAir: val(this.air?.texture), tVel: val(this.vel?.texture), tDepth: depth, invVP, prevVP, px, cam, time, heat: this.heat = val(0), blur: this.blur = val(1), night, expo: this.expo = val(1) }, this.cinema ? { CINEMA: 1 } : {});
+    { tMain: val(this.main.texture), tAO: val(this.ao.texture), tBloom: val(this.down[0].texture), tAir: val(this.air?.texture), tDepth: depth, invVP, px, cam, time, heat: this.heat = val(0), focus: this.focus = val(0), night, expo: this.expo = val(1) }, this.cinema ? { CINEMA: 1 } : {});
 
+    this.smooth = rt({ type: T.UnsignedByteType }); this.quality = 1;
+    // Enlarge with a five-tap bicubic, then sharpen by local contrast so flat areas stay clean.
+    this.sharpen = mat(`varying vec2 u; uniform sampler2D t; uniform vec2 size; uniform float amount;
+      void main(){ vec2 p = u * size, c = floor(p - .5) + .5, f = p - c, w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), w12 = w1 + w2;
+        vec2 a = (c - 1.) / size, b = (c + w2 / w12) / size, d = (c + 2.) / size;
+        vec4 s = vec4(texture2D(t, vec2(b.x, a.y)).rgb, 1.) * w12.x * w0.y + vec4(texture2D(t, vec2(a.x, b.y)).rgb, 1.) * w0.x * w12.y + vec4(texture2D(t, b).rgb, 1.) * w12.x * w12.y + vec4(texture2D(t, vec2(d.x, b.y)).rgb, 1.) * w3.x * w12.y + vec4(texture2D(t, vec2(b.x, d.y)).rgb, 1.) * w12.x * w3.y;
+        vec3 m = s.rgb / s.a; vec2 e = 1. / size; vec3 n = texture2D(t, u + vec2(0., e.y)).rgb, o = texture2D(t, u - vec2(0., e.y)).rgb, l = texture2D(t, u - vec2(e.x, 0.)).rgb, r = texture2D(t, u + vec2(e.x, 0.)).rgb;
+        vec3 lo = min(m, min(min(n, o), min(l, r))), hi = max(m, max(max(n, o), max(l, r))); vec3 k = sqrt(clamp(min(lo, 1. - hi) / max(hi, .001), 0., 1.)) * amount;
+        gl_FragColor = vec4(clamp(m + (m * 4. - n - o - l - r) * k * .25, lo, hi), 1.); }`, { t: val(this.smooth.texture), size: this.inner = val(new T.Vector2()), amount: val(0.75) });
     this.edge = mat(`varying vec2 u; uniform sampler2D t; uniform vec2 px; float L(vec3 c){ return dot(c, vec3(.299, .587, .114)); }
       void main(){ vec3 m = texture2D(t, u).rgb; float a = L(texture2D(t, u - px).rgb), b = L(texture2D(t, u + vec2(px.x, -px.y)).rgb), c = L(texture2D(t, u + vec2(-px.x, px.y)).rgb), d = L(texture2D(t, u + px).rgb), e = L(m);
         float lo = min(e, min(min(a, b), min(c, d))), hi = max(e, max(max(a, b), max(c, d))); if (hi - lo < max(.09, hi * .24)) { gl_FragColor = vec4(m, 1.); return; }
@@ -138,11 +135,11 @@ export class Film {
   }
 
   setSize() {
-    const s = this.r.getDrawingBufferSize(new T.Vector2()), { x: w, y: h } = s;
+    const s = this.r.getDrawingBufferSize(new T.Vector2()), w = Math.ceil(s.x * this.quality), h = Math.ceil(s.y * this.quality);
     if (this.w === w && this.h === h) return;
     this.w = w; this.h = h; this.px.value.set(1 / w, 1 / h);
-    this.main.setSize(w, h); this.ldr.setSize(w, h); this.ao.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
-    this.air?.setSize(Math.ceil(w / 4), Math.ceil(h / 4)); this.vel?.setSize(Math.ceil(w / 2), Math.ceil(h / 2)); this.velSize?.value.set(Math.ceil(w / 2), Math.ceil(h / 2));
+    this.inner.value.set(w, h); this.smooth.setSize(w, h); this.main.setSize(w, h); this.ldr.setSize(w, h); this.ao.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+    this.air?.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     this.down.forEach((d, i) => d.setSize(Math.max(2, w >> i + 1), Math.max(2, h >> i + 1)));
   }
 
@@ -151,45 +148,20 @@ export class Film {
   render(movers, dt, calm) {
     const { r, scene, camera: c } = this; this.setSize();
     const vp = new T.Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
-    if (this.first) this.prevVP.value.copy(vp);
     this.invVP.value.copy(vp).invert(); this.camPos.value.copy(c.position); this.scale.value = 1 / Math.tan(c.fov * Math.PI / 360) / 2;
-    this.blur.value = calm ? 0 : Math.min(1, 0.02 / Math.max(dt, 0.001));
+    this.vp.value.copy(vp); this.toLight.value.copy(this.kit.csm.lightDirection).negate();
     r.setRenderTarget(this.main); r.render(scene, c);
 
-    if (this.cinema) {
-      const bg = scene.background; this.nowVP.value.copy(vp); scene.background = null; scene.overrideMaterial = this.velMat; c.layers.set(1);
-      r.setRenderTarget(this.vel); r.setClearColor(0, 0); r.clear(); r.render(scene, c);
-      c.layers.set(0); scene.overrideMaterial = null; scene.background = bg;
-      this.pass(this.airMat, this.air);
-    }
+    if (this.cinema) this.pass(this.airMat, this.air);
     this.pass(this.aoMat, this.ao);
     const dn = this.downMat.uniforms;
-    this.down.forEach((d, i) => { const from = i ? this.down[i - 1] : this.main; dn.t.value = from.texture; dn.s.value.set(1 / from.width, 1 / from.height); dn.cut.value = i ? 0 : 1.15; this.pass(this.downMat, d); });
+    this.down.forEach((d, i) => { const from = i ? this.down[i - 1] : this.main; dn.t.value = from.texture; dn.s.value.set(1 / from.width, 1 / from.height); dn.cut.value = i ? 0 : 1.6; this.pass(this.downMat, d); });
     r.autoClear = false;
     for (let i = this.down.length - 1; i > 0; i--) { const d = this.down[i]; this.upMat.uniforms.t.value = d.texture; this.upMat.uniforms.s.value.set(1 / d.width, 1 / d.height); this.pass(this.upMat, this.down[i - 1]); }
     r.autoClear = true;
-    this.pass(this.mix, this.ldr); this.pass(this.edge, null);
+    this.pass(this.mix, this.ldr); this.pass(this.edge, this.smooth); this.pass(this.sharpen, null);
 
-    this.prevVP.value.copy(vp); this.first = false;
-    for (const m of movers) {
-      m.userData.prev.copy(m.matrixWorld);
-      if (m.userData.bones) { m.userData.bones.image.data.set(m.skeleton.boneTexture.image.data); m.userData.bones.needsUpdate = true; }
-    }
   }
 
-  // Mark the moving parts of a worker so each one blurs along its own path.
-  track(root) {
-    const list = [];
-    root.traverse(o => {
-      if (!o.isMesh || !o.material.visible) return;
-      o.layers.enable(1); o.userData.prev = new T.Matrix4().copy(o.matrixWorld);
-      if (o.isSkinnedMesh) {
-        o.skeleton.computeBoneTexture(); const t = o.skeleton.boneTexture;
-        o.userData.bones = new T.DataTexture(t.image.data.slice(), t.image.width, t.image.height, t.format, t.type); o.userData.bones.needsUpdate = true;
-      }
-      if (this.velMat) o.onBeforeRender = (r, s, c, g, m) => { if (m === this.velMat) { m.uniforms.prevM.value.copy(o.userData.prev); m.uniforms.prevBones.value = o.userData.bones || null; m.uniformsNeedUpdate = true; } };
-      list.push(o);
-    });
-    return list;
-  }
+  track() { return []; }
 }

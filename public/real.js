@@ -4,6 +4,7 @@ import * as T from './vendor/three.module.js';
 import { CSM } from './vendor/CSM.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { HDRLoader } from './vendor/HDRLoader.js';
+import { RoomLight, prepareShaders, kelvin } from './light.js';
 
 const MIRROR_Y = 0.055;                     // height of the mirror plane just above the floor
 export const SUN = new T.Vector3(0.8, -0.75, -0.25).normalize();
@@ -43,13 +44,14 @@ export async function loadKit(level) {
     ...['potted_plant_02', 'potted_plant_04', 'marble_bust_01'].map(i => gl.loadAsync(`assets/${i}/${i}.gltf`)),
     new HDRLoader().loadAsync('assets/lebombo_1k.hdr'),
   ]);
-  return new Kit(level, { floor, brick, cloth, plant, cactus, bust, sky });
+  const baked = await Promise.all(['day', 'night'].map(n => fetch(`assets/light-${n}.bin`).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(`light-${n}.bin is missing`))))).catch(e => { console.error(e); return null; });
+  return new Kit(level, { floor, brick, cloth, plant, cactus, bust, sky, baked });
 }
 
 class Kit {
   constructor(level, assets) {
     this.level = level; this.cinema = level === 'cinema'; this.assets = assets;
-    this.time = { value: 0 }; this.sunView = { value: new T.Vector3() }; this.sunPower = { value: 1 }; this.wind = { value: 1 };
+    this.time = { value: 0 }; this.sunView = { value: new T.Vector3() }; this.sunPower = { value: 1 }; this.wind = { value: 1 }; this.glow = { value: [] };
     this.mirror = { map: { value: null }, matrix: { value: new T.Matrix4() }, on: { value: 0 } };
     this.done = new Map(); this.frameNo = 0; this.heat = 0;
   }
@@ -59,8 +61,10 @@ class Kit {
     const pm = new T.PMREMGenerator(renderer);
     this.assets.sky.mapping = T.EquirectangularReflectionMapping;
     scene.environment = pm.fromEquirectangular(this.assets.sky).texture; pm.dispose();
+    const finish = prepareShaders();
     this.csm = new CSM({ camera, parent: scene, cascades: this.cinema ? 3 : 2, maxFar: 90, mode: 'practical',
       shadowMapSize: this.cinema ? 2048 : 1024, shadowBias: -0.0004, lightDirection: SUN.clone(), lightIntensity: 1, lightMargin: 60, lightFar: 260 });
+    finish();
     for (const l of this.csm.lights) { l.shadow.radius = 3.5; l.shadow.normalBias = 0.04; }
     this.lights = this.csm.lights;
     if (this.cinema) this.startMirror();
@@ -82,7 +86,7 @@ class Kit {
       case 'floor': m = this.floor(); break;
       case 'wall': m = this.wall(color); break;
       case 'wood':
-        m = this.physical({ color: 0xffd9ae, map: a.floor.color, ...arm(a.floor), clearcoat: 0.55, clearcoatRoughness: 0.18 }); break;
+        m = this.physical({ color: 0xffd9ae, map: a.floor.color, ...arm(a.floor), clearcoat: 0.55, clearcoatRoughness: 0.18 }); this.screenGlow(m); break;
       case 'rug': m = this.physical({ ...c, ...arm(a.cloth), normalScale: new T.Vector2(1.4, 1.4), envMapIntensity: 0.6 }); break;
       case 'fabric': m = this.physical({ ...c, ...arm(a.cloth), sheen: 0.5, sheenRoughness: 0.6, sheenColor: new T.Color(0xfff2dc) }); break;
       case 'metal': m = this.physical({ ...c, roughness: 0.25, metalness: 0.9 }); break;
@@ -116,7 +120,7 @@ class Kit {
         if (mirrorOn > .5) {
           vec2 muv = vMir.xy / vMir.w + (normal - normalize(vNormal)).xy * .035;
           float fres = .05 + .95 * pow(1. - saturate(dot(normal, normalize(vViewPosition))), 5.);
-          outgoingLight += textureLod(tMirror, muv, roughnessFactor * 4.).rgb * fres * mix(1.5, .5, wear);
+          outgoingLight += min(textureLod(tMirror, muv, roughnessFactor * 4. + .6).rgb, vec3(1.8)) * fres * mix(1.5, .5, wear);
         }
         #include <opaque_fragment>`);
     });
@@ -164,7 +168,20 @@ class Kit {
     return m;
   }
 
-  people() { return this.physical({ vertexColors: true, roughness: 0.72, sheen: 0.35, sheenRoughness: 0.5 }); }
+  people() { return this.screenGlow(this.physical({ vertexColors: true, roughness: 0.72, sheen: 0.35, sheenRoughness: 0.5 })); }
+
+  // Soft bluish light from nearby monitors, added only to people and desks.
+  screenGlow(m) {
+    patch(m, 'glow', s => {
+      s.uniforms.glow = this.glow;
+      after(s, 'fragmentShader', 'common', 'uniform vec4 glow[3];');
+      after(s, 'fragmentShader', 'lights_fragment_end', `
+        { vec3 wp = (inverse(viewMatrix) * vec4(-vViewPosition, 1.)).xyz, wn = normalize((vec4(normal, 0.) * viewMatrix).xyz);
+          for (int i = 0; i < 3; i++) { vec3 d = glow[i].xyz - wp; float r2 = dot(d, d); d /= sqrt(r2);
+            reflectedLight.directDiffuse += diffuseColor.rgb * vec3(.72, .86, 1.) * glow[i].w * saturate(dot(wn, d) * .7 + .3) * saturate(d.x * -1.4 + .1) / (.25 + r2); } }`);
+    });
+    return m;
+  }
 
   // Thin leaves glow when the sun is behind them.
   leaf(m) {
@@ -353,7 +370,9 @@ class Kit {
     const e = v.projectionMatrix.elements, q = new T.Vector4((Math.sign(c.x) + e[8]) / e[0], (Math.sign(c.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
     c.multiplyScalar(2 / c.dot(q)); e[2] = c.x; e[6] = c.y; e[10] = c.z + 1; e[14] = c.w;
     this.mirror.on.value = 0; const keep = r.shadowMap.needsUpdate; r.shadowMap.needsUpdate = false;
+    this.room.panels.forEach(p => { p.visible = false; });       // no ceiling yet, so no panels in the floor
     r.setRenderTarget(this.mirrorRT); r.clear(); r.render(this.scene, v);
+    this.room.panels.forEach(p => { p.visible = true; });
     r.shadowMap.needsUpdate = keep; this.mirror.on.value = 1;
   }
 
@@ -373,9 +392,12 @@ class Kit {
   // ---------- every frame ----------
 
   setNight(on, hemi) {
-    this.night = on; const k = on ? 0.32 : 3.1;
-    for (const l of this.lights) { l.intensity = k; l.color.set(on ? 0x9dbcf0 : 0xffe9c8); }
-    this.sunPower.value = k; hemi.intensity = on ? 1 : 0.35; this.scene.environmentIntensity = on ? 0.26 : 0.5;
+    // Day: low sun through the windows. Night: the shadow light stands in for the ceiling panels, straight down and soft.
+    this.night = on; const k = on ? 1.7 : 3.6;
+    this.csm.lightDirection.copy(on ? new T.Vector3(0.16, -1, -0.12).normalize() : SUN);
+    for (const l of this.lights) { l.intensity = k; l.color.copy(on ? kelvin(4000, 4400) : kelvin(5000)); l.shadow.radius = on ? 7 : 3.5; }
+    this.room.setNight(on);
+    this.sunPower.value = on ? 0.2 : k; hemi.intensity = this.assets.baked ? 0 : 0.6; this.scene.environmentIntensity = on ? 0.35 : 0.75;
   }
 
   before(dt, dist, calm, size, moving) {

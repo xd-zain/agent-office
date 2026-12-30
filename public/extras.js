@@ -4,6 +4,7 @@ import { LoftGeometry } from './vendor/LoftGeometry.js';
 import { DecalGeometry } from './vendor/DecalGeometry.js';
 import { ParametricGeometry } from './vendor/ParametricGeometry.js';
 import { canvasTexture } from './office.js';
+import { RoomLight, kelvin } from './light.js';
 
 const WIND = { x: 0.62, z: -0.2 };                    // air coming in through the west windows
 const unseen = new T.MeshBasicMaterial({ visible: false });
@@ -49,6 +50,7 @@ class Cloth {
 
 export class Extras {
   constructor(kit, scene, nav, live, camera) {
+    kit.room = new RoomLight(kit, scene);
     Object.assign(this, { kit, scene, live, camera, clock: 0, left: 0, gust: 0, lobes: 0, targets: [] });
     const bump = grain(256, 900, 9); bump.repeat.set(3, 3);
     const add = (g, m, x, y, z, cast = true) => { const o = new T.Mesh(g, m); o.position.set(x, y, z); o.castShadow = cast; o.receiveShadow = true; scene.add(o); return o; };
@@ -60,7 +62,7 @@ export class Extras {
     const glaze = c => kit.physical({ color: c, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08, bumpMap: bump, bumpScale: 2.5, side: T.DoubleSide });
     add(loft(1.15, 40, v => 0.16 + 0.2 * Math.sin(v * 2.6 + 0.25), 1.5, v => 0.13 * v), glaze(0xd98a3d), -4.9, 0, -11.3); nav.block(-4.9, -11.3, 0.6, 0.6);
     add(loft(0.7, 30, v => 0.12 + 0.15 * Math.sin(v * 2.5 + 0.4), -1.1, v => 0.1 * v), glaze(0x3b7f8c), 5.9, 0, -11.45);
-    this.shade = kit.physical({ color: 0xfff0d6, roughness: 0.8, emissive: 0xffb765, emissiveIntensity: 0.1, side: T.DoubleSide });
+    this.shade = kit.physical({ color: 0xfff0d6, roughness: 0.8, emissive: kelvin(3000, 4400), emissiveIntensity: 0.1, side: T.DoubleSide });
     add(loft(0.55, 24, v => 0.42 - 0.2 * v, 0.9, () => 0.07), this.shade, -6.2, 1.55, 10.9);
     const dark = kit.physical({ color: 0x23282b, roughness: 0.3, metalness: 0.8 });
     add(new T.CylinderGeometry(0.025, 0.025, 1.7, 10), dark, -6.2, 0.85, 10.9); add(new T.CylinderGeometry(0.24, 0.27, 0.05, 28), dark, -6.2, 0.03, 10.9); nav.block(-6.2, 10.9, 0.5, 0.5);
@@ -114,7 +116,7 @@ export class Extras {
     for (let i = 0; i < pos.count; i++) bend[i] = Math.abs(pos.getX(i)) * 9 + pos.getY(i) * pos.getY(i) * 22;       // custom vertex attribute: how far each point curls
     for (let i = 0; i < n; i++) size[i] = 0.8 + Math.random() * 0.8;
     lg.setAttribute('curl', new T.BufferAttribute(bend, 1)); lg.setAttribute('leafSize', new T.InstancedBufferAttribute(size, 1));
-    const lm = kit.leafLitter(); this.leaves = new T.InstancedMesh(lg, lm, n); this.leaves.castShadow = true; this.leaves.frustumCulled = false; scene.add(this.leaves);
+    const lm = kit.leafLitter(); this.leaves = new T.InstancedMesh(lg, lm, n); this.leaves.castShadow = true; this.leaves.userData.noBake = true; this.leaves.frustumCulled = false; scene.add(this.leaves);
     const c = new T.Color(); this.bits = Array.from({ length: n }, (_, i) => { this.leaves.setColorAt(i, c.setHSL(0.07 + Math.random() * 0.2, 0.6, 0.3 + Math.random() * 0.15)); const b = {}; this.reset(b, true); return b; });
   }
 
@@ -156,11 +158,12 @@ export class Extras {
   shed(x, z, k) { const b = this.bits[this.nextBit = ((this.nextBit || 0) + 1) % this.count]; this.reset(b); Object.assign(b, { x: x + Math.random() * 0.8 - 0.4, z: z + Math.random() * 0.8 - 0.4, y: k * (1 + Math.random() * 0.8) }); }
 
   update(dt, workers, calm) {
+    this.kit.room.update(workers, this.camera);
     this.clock += dt; this.gust *= Math.exp(-dt * 1.1);
     const list = [...workers.values()];
     this.sculpt(list.filter(w => !w.robot && w.data.status === 'working').length);
     if (!calm) this.art.rotation.y += dt * 0.25;
-    const night = this.kit.night; this.shade.emissiveIntensity = night ? 2.6 : 0.15; this.globeMat.emissiveIntensity = night ? 3 : 0;
+    const night = this.kit.night; this.shade.emissiveIntensity = night ? 3.2 : 0.25; this.globeMat.emissiveIntensity = night ? 3 : 0;
     this.kit.wind.value = calm ? 0 : 1 + this.gust * 3;
     if (this.drawn && (calm || !dt)) return;
     this.round = [...this.plants.map(([x, z, k]) => [x, z, 0.45 * k]), ...list.map(w => [w.root.position.x, w.root.position.z, 0.4]), [-14.4, -0.4, 0.8], [10.9, -4.4, 0.5]];
