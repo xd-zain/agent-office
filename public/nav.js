@@ -13,6 +13,7 @@ export class Nav {
   }
   center(i, j) { return [this.ox + (i + 0.5) * this.cell, this.oz + (j + 0.5) * this.cell]; }
   free(i, j) { return i >= 0 && j >= 0 && i < this.w && j < this.h && !this.solid[j * this.w + i]; }
+  isFree(x, z) { return this.free(Math.floor((x - this.ox) / this.cell), Math.floor((z - this.oz) / this.cell)); }
   nearest(x, z) {
     const ci = Math.floor((x - this.ox) / this.cell), cj = Math.floor((z - this.oz) / this.cell);
     let best = null, bestD = Infinity;

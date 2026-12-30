@@ -233,21 +233,21 @@ export function buildOffice(scene, kit) {
   const desks = [];
   function addDesk(i) {
     if (desks[i]) return desks[i];
-    const { x, z } = deskAt(i), had = scene.children.length, low = kit ? -0.09 : 0;   // real desk and chair heights for real people
+    const { x, z } = deskAt(i), had = scene.children.length, low = kit ? -0.09 : 0, sx = kit ? 0.87 : 1.05;   // real desk and chair heights for real people
     box(1, 0.07, 2, wood, x, 0.76 + low, z, 0.03);
     for (const [a, c] of [[-.42, -.9], [.42, -.9], [-.42, .9], [.42, .9]]) box(0.07, 0.76 + low, 0.07, ink, x + a, 0, z + c, 0.02);
     const scr = canvasTexture(192, 112), sm = new T.MeshBasicMaterial({ map: scr.t, toneMapped: false });
     box(0.07, 0.72, 1.16, ink, x - 0.25, 1 + low, z, 0.03); box(0.2, 0.2, 0.2, ink, x - 0.27, 0.83 + low, z, 0.02);
     const p = put(new T.PlaneGeometry(1.08, 0.63), sm, x - 0.205, 1.36 + low, z, E, false);
     p.castShadow = false;
-    box(0.2, 0.03, 0.55, pale, x + 0.2, 0.83 + low, z, 0.01); put(new T.CylinderGeometry(0.06, 0.05, 0.13, 12), pale, x + 0.15, 0.9 + low, z + 0.65);
+    box(0.2, 0.03, 0.55, pale, x + (kit ? 0.3 : 0.2), 0.83 + low, z, 0.01); put(new T.CylinderGeometry(0.06, 0.05, 0.13, 12), pale, x + 0.15, 0.9 + low, z + 0.65);
     const seat = mat(0x35464e);
-    box(0.58, 0.1, 0.58, seat, x + 1.05, 0.48 + low, z, 0.05); box(0.1, 0.6, 0.54, seat, x + 1.37, 0.62 + low, z, 0.05);
-    put(new T.CylinderGeometry(0.05, 0.28, 0.46 + low, 12), ink, x + 1.05, 0.24 + low / 2, z);
+    box(0.58, 0.1, 0.58, seat, x + sx, 0.48 + low, z, 0.05); box(0.1, 0.6, 0.54, seat, x + sx + 0.32, 0.62 + low, z, 0.05);
+    put(new T.CylinderGeometry(0.05, 0.28, 0.46 + low, 12), ink, x + sx, 0.24 + low / 2, z);
     nav.block(x, z, 1, 2);
     sm.color.setScalar(kit ? 1.7 : 1);
     kit?.dress(scene.children.slice(had));
-    return desks[i] = { i, scr, on: null, seat: { x: x + 1.05, z, r: WEST } };
+    return desks[i] = { i, scr, on: null, seat: { x: x + sx, z, r: WEST } };
   }
   for (let i = 0; i < 12; i++) addDesk(i);
 

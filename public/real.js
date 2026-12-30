@@ -196,6 +196,16 @@ class Kit {
     return hair ? m : this.screenGlow(m);
   }
 
+  // Coffee mug with a band in the agent's colour; hollow, with a handle and coffee inside.
+  mug(color) {
+    const g = new T.Group(), P = (x, y) => new T.Vector2(x, y);
+    this.mugShape ||= [new T.LatheGeometry([P(0, 0), P(.034, 0), P(.039, .006), P(.041, .095), P(.038, .097), P(.036, .09), P(.034, .012), P(0, .01)], 28), new T.TorusGeometry(.024, .0055, 10, 20, Math.PI), new T.CircleGeometry(.0365, 24)];
+    this.mugGlaze ||= new Map(); if (!this.mugGlaze.has(color)) this.mugGlaze.set(color, this.lit(new T.MeshStandardMaterial({ color, roughness: 0.22 })));
+    this.coffee ||= this.lit(new T.MeshStandardMaterial({ color: 0x2a1408, roughness: 0.08 }));
+    const cup = new T.Mesh(this.mugShape[0], this.mugGlaze.get(color)), ear = new T.Mesh(this.mugShape[1], this.mugGlaze.get(color)), top = new T.Mesh(this.mugShape[2], this.coffee);
+    ear.position.set(-.04, .05, 0); ear.rotation.z = Math.PI / 2; top.position.y = .078; top.rotation.x = -Math.PI / 2; cup.castShadow = true; g.add(cup, ear, top); return g;
+  }
+
   // Lanyard and ID badge in the agent's own colour.
   lanyard(color) {
     const m = this.lit(new T.MeshStandardMaterial({ name: 'lanyard', color, roughness: 0.55, side: T.DoubleSide, emissive: color, emissiveIntensity: 0.16, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -40 }));

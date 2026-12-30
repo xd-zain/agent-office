@@ -111,7 +111,7 @@ export class Extras {
     for (const [x, z, k] of live.plants) { const b = new T.Mesh(new T.BoxGeometry(1.2 * k, 1.8 * k, 1.2 * k), unseen); b.position.set(x, 0.9 * k, z); scene.add(b); b.userData.act = () => { for (let i = 0; i < 9; i++) this.shed(x, z, k); this.gust = 1; }; this.targets.push(b); }
 
     // Leaves: one instanced mesh; each has its own colour and size stored as an instance attribute.
-    const n = this.count = kit.cinema ? 110 : 60, s = new T.Shape(); s.moveTo(0, -0.09); s.quadraticCurveTo(0.065, -0.01, 0, 0.1); s.quadraticCurveTo(-0.065, -0.01, 0, -0.09);
+    const n = this.count = kit.cinema ? 26 : 16, s = new T.Shape(); s.moveTo(0, -0.09); s.quadraticCurveTo(0.065, -0.01, 0, 0.1); s.quadraticCurveTo(-0.065, -0.01, 0, -0.09);
     const lg = new T.ShapeGeometry(s, 8), pos = lg.attributes.position, bend = new Float32Array(pos.count), size = new Float32Array(n);
     for (let i = 0; i < pos.count; i++) bend[i] = Math.abs(pos.getX(i)) * 9 + pos.getY(i) * pos.getY(i) * 22;       // custom vertex attribute: how far each point curls
     for (let i = 0; i < n; i++) size[i] = 0.8 + Math.random() * 0.8;

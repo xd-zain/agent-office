@@ -68,7 +68,7 @@ export class RoomLight {
   update(workers, camera) {
     const on = [...workers.values()].filter(w => w.desk && w.desk.owner === w.id && w.desk.on?.startsWith('on'))
       .sort((a, b) => a.root.position.distanceToSquared(camera.position) - b.root.position.distanceToSquared(camera.position));
-    this.kit.glow.value.forEach((g, i) => { const w = on[i]; if (w) g.set(w.desk.seat.x - 1.02, 1.38, w.desk.seat.z, this.night ? 0.8 : 0.25); else g.w = 0; });
+    this.kit.glow.value.forEach((g, i) => { const w = on[i]; if (w) g.set(w.desk.seat.x - 0.84, 1.3, w.desk.seat.z, this.night ? 0.8 : 0.25); else g.w = 0; });
   }
 
   // Used by tools/bake.mjs only.

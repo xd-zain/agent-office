@@ -248,8 +248,8 @@ export class World {
       }
       return { x: 9, z: 6, r: -Math.PI / 2 };
     }
-    const slots = SLOTS[zone] || SLOTS.connectors;
-    for (let i = 0; i < slots.length; i++) {
+    const slots = SLOTS[zone] || SLOTS.connectors, order = zone === 'web' ? [2, 1, 3, 0, 4] : slots.map((_, i) => i);   // nearest the globe first
+    for (const i of order) {
       const k = `${zone}-${i}`;
       if (!this.taken.has(k)) { this.taken.set(k, w.id); w.slot = k; return slots[i]; }
     }
@@ -259,13 +259,56 @@ export class World {
 
   go(w, spot) {
     w.spot = spot; w.stay = 0;
+    if (w.human) {
+      w.kind = w.desk && spot === w.desk.seat ? 'desk' : w.data.zone === 'lounge' && !spot.extra && !w.leaving ? 'sofa' : null;
+      if (w.instant && !w.leaving) { w.instant = calmQuery.matches; w.route = []; w.root.position.set(spot.x, 0, spot.z); w.root.rotation.y = spot.r || 0; w.sit = null; if (w.kind) this.kit.humans.seatNow(w, spot, w.kind); }
+      else { w.route = []; w.pending = true; }          // a seated person stands up before setting off
+      return;
+    }
     if (w.instant) { w.root.position.set(spot.x, 0, spot.z); w.root.rotation.y = spot.r || 0; w.route = []; w.instant = calmQuery.matches; }
     else w.route = this.nav.path(w.root.position, spot);
   }
 
+  // One step of a real person walking: smooth turns, a natural pace, and room for others.
+  walk(w, dt) {
+    const H = this.kit.humans, p = w.root.position, last = w.route.length === 1, n = w.route[0], dx = n.x - p.x, dz = n.z - p.z, d = Math.hypot(dx, dz) || 1e-4;
+    w.long = (w.long || 0) + dt;
+    if (d < (last ? 0.05 : 0.4) || (last && d < 0.3 && w.long > 40)) {
+      w.route.shift(); w.long = 0; if (w.route.length) return;
+      w.speed = 0; w.stay = 0;
+      if (w.kind) H.sitDown(w, w.spot, w.kind); else if (w.here === 'reception') this.impact(w);
+      return;
+    }
+    const dir = { x: dx / d, z: dz / d }, near = H.steer(w, this.workers.values(), dir), [sx, sz, slow] = w.long > 14 ? [0, 0, 1] : d < 0.7 && last ? [0, 0, near[2]] : near;
+    let vx = dir.x + sx, vz = dir.z + sz; const l = Math.hypot(vx, vz) || 1; vx /= l; vz /= l;
+    this.face(w, Math.atan2(vx, vz), dt * 0.75);
+    const goal = w.pace * slow * (last ? Math.min(1, 0.35 + d) : 1); w.speed += (goal - w.speed) * Math.min(1, dt * 4);
+    const step = Math.min(w.speed * dt, d), nx = p.x + vx * step, nz = p.z + vz * step;
+    if ((sx || sz) && !this.nav.isFree(nx, nz)) { p.x += dir.x * step; p.z += dir.z * step; } else { p.x = nx; p.z = nz; }
+  }
+
+  // What this person has within reach or in view.
+  around(w) {
+    const o = w.about ||= {}, p = w.root.position, V = (x, y, z) => new T.Vector3(x, y, z);
+    if (w.aboutFor !== w.spot) {
+      w.aboutFor = w.spot; for (const k in o) delete o[k];
+      if (w.kind === 'desk') { const s = w.desk.seat; o.screen = V(s.x - 1.06, 1.27, s.z); o.keys = V(s.x - 0.57, 0.77, s.z); }
+      else if (w.here === 'web') { const g = V(-14.4, 1.5, -0.4), to = V(w.spot.x, 1.5, w.spot.z).sub(g); if (Math.abs(to.z) < 1.9) o.touch = g.clone().addScaledVector(to.normalize(), 1.17); o.point = o.touch ? g : V(-17.8, 2, -1.2); }
+      else if (w.here === 'planning') o.point = V(0, 2, -11.8); else if (w.here === 'terminal') o.point = V(w.spot.x, 1.5, -11); else if (w.here === 'library') o.point = V(w.spot.x, 1.5, -11.6);
+      else if (w.here === 'connectors') o.point = V(17.6, 1.4, w.spot.z); else if (w.here === 'dispatch') o.point = V(17.3, 1.5, 8.3); else if (w.here === 'desk') { const b = this.workers.get(w.data.parent)?.desk; if (b) o.point = V(b.seat.x - 1.2, 1.2, b.seat.z); }
+    }
+    o.friend = null;
+    if (w.sit === 'sofa' || w.here === 'dispatch') for (const f of this.workers.values()) if (f !== w && f.bone && f.here === w.here && !f.route?.length && f.root.position.distanceTo(p) < 2.6) { o.friend = f.bone.Head; o.speaking = Math.floor(this.time / 5 + (w.id < f.id ? 0 : 1)) % 2 === 0; break; }
+    return o;
+  }
+
   poseOf(w) {
     const { zone, status, activity } = w.data;
-    if (w.helper) return 'use';
+    if (w.human && status !== 'waiting') {
+      if (w.here === 'web') return 'web';
+      if (w.here === 'dispatch') return 'talk';
+      if (w.helper) return w.here === 'desk' ? 'stand' : 'use';
+    }
     if (w.robot) return zone === 'desk' && activity === 'Thinking' ? 'think' : 'use';
     if (status === 'waiting') return 'wave';
     if (zone === 'lounge') return w.spot?.extra ? 'stand' : 'relax';
@@ -291,13 +334,20 @@ export class World {
     let dt = real;
     if (this.hold > 0) { this.hold -= real; dt = real * 0.03; }
     const t = this.time += dt, calm = calmQuery.matches, busy = {};
+    if (this.kit) this.kit.humans.clock = t;
     for (const w of [...this.workers.values()]) {
       w.stay += dt;
       const urgent = w.data.status === 'waiting' || w.here !== w.data.zone && w.here === undefined;
-      const walking = w.route?.length > 0;
+      const walking = w.route?.length > 0 || w.pending || w.step;
       if (!w.leaving && w.here !== w.data.zone && !walking && (urgent || w.stay > MIN_STAY)) { w.here = w.data.zone; this.go(w, this.place(w)); this.tag(w); }
 
-      if (w.route?.length) {
+      if (w.human && w.pending && !w.step) {
+        if (w.sit) this.kit.humans.standUp(w);
+        if (!w.sit) { w.pending = false; w.long = 0; w.route = this.nav.path(w.root.position, w.kind ? this.kit.humans.before(w, w.spot, w.kind) : w.spot); }
+      }
+      if (w.human && (w.step || w.pending)) w.pose = this.poseOf(w);
+      else if (w.human && w.route?.length) { this.walk(w, dt); w.pose = w.route.length || w.step ? 'walk' : this.poseOf(w); }
+      else if (w.route?.length) {
         const p = w.root.position, n = w.route[0], dx = n.x - p.x, dz = n.z - p.z, d = Math.hypot(dx, dz);
         const step = (w.speed || (w.robot ? 3.6 : 3)) * dt;
         if (d <= step) { p.x = n.x; p.z = n.z; w.route.shift(); if (!w.route.length) { w.stay = 0; if (w.here === 'reception') this.impact(w); } }
@@ -305,14 +355,18 @@ export class World {
         w.pose = 'walk';
       } else if (w.leaving) { this.remove(w); continue; }
       else {
-        if (w.spot) this.face(w, w.spot.r || 0, dt);
+        if (w.spot && !w.sit) {
+          let r = w.spot.r || 0;
+          if (w.human && w.data.status === 'waiting') { const c = this.camera.position, p = w.root.position; r = T.MathUtils.clamp(Math.atan2(c.x - p.x, c.z - p.z), -0.8, 0.8); }
+          this.face(w, r, w.human ? dt * 0.5 : dt);
+        }
         w.pose = this.poseOf(w); busy[w.here] = true;
       }
-      if (w.human) this.kit.humans.update(w, w.pose, dt, this.camera.position, calm); else animate(w, w.pose, t, dt, calm);
+      if (w.human) this.kit.humans.update(w, w.pose, dt, this.camera, calm, this.around(w)); else animate(w, w.pose, t, dt, calm);
       if (w.punch && !w.human) { w.punch = w.punch < 0.02 ? 0 : w.punch * Math.exp(-dt * 7); const s = Math.sin(w.punch * 9) * w.punch * 0.16; w.body.scale.set(1 + s, 1 - s, 1 + s); }
 
       if (w.desk?.owner === w.id) {
-        const on = w.here === 'desk' && !w.route?.length;
+        const on = w.here === 'desk' && !w.route?.length && !w.pending && (!w.human || (w.sit === 'desk' && w.step !== 'up'));
         const seed = on && !calm ? Math.floor(t * 1.2) % 8 : 0, key = on ? `on${seed}` : 'off';
         if (w.desk.on !== key) { w.desk.on = key; drawDesk(w.desk, on ? w.color : null, seed); }
       }
@@ -376,7 +430,7 @@ export class World {
   placeTags() {
     const w2 = this.stage.clientWidth, h2 = this.stage.clientHeight, v = new T.Vector3(), items = [];
     for (const w of this.workers.values()) {
-      v.copy(w.root.position); v.y += w.height + (w.human ? 0.16 : 0.35) + (['relax', 'type', 'think'].includes(w.pose) && !w.robot ? (w.human ? -0.42 : -0.3) : 0);
+      v.copy(w.root.position); v.y += w.height + (w.human ? 0.16 : 0.35) + (w.human ? (w.low = (w.low || 0) + ((w.sit && w.step !== 'up' ? -0.42 : 0) - (w.low || 0)) * 0.08) : ['relax', 'type', 'think'].includes(w.pose) && !w.robot ? -0.3 : 0);
       v.project(this.camera);
       const x = (v.x + 1) / 2 * w2, y = (1 - v.y) / 2 * h2;
       const off = v.z > 1 || x < -60 || y < -20 || x > w2 + 60 || y > h2 + 40;
