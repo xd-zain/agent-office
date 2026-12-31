@@ -83,7 +83,7 @@ export class RoomLight {
       l.target.position.set(0, 0, 0); l.position.copy(kit.csm.lightDirection).multiplyScalar(-60);
       Object.assign(l.shadow.camera, { left: -26, right: 26, top: 22, bottom: -22, near: 1, far: 140 }); l.shadow.camera.updateProjectionMatrix();
     }
-    s.updateMatrixWorld(true); grid.visible = true; grid.intensity = 1;
+    s.matrixWorldAutoUpdate = true; s.updateMatrixWorld(true); grid.visible = true; grid.intensity = 1;
     const total = GRID[0] * GRID[1] * GRID[2], step = 60;      // small batches keep the computer responsive
     for (let pass = 0; pass <= 2; pass++) for (let start = 0; start < total; start += step) {
       grid.bake(renderer, s, { cubemapSize: 16, near: 0.05, far: 700, start, count: Math.min(step, total - start), pass });

@@ -74,7 +74,7 @@ export class Film {
         if (s.y > s.x) { float st = (s.y - s.x) / 14.;
           for (int i = 0; i < 14; i++) { vec3 p = cam + rd * (s.x + st * (float(i) + j)); float h = (p.y - .55) / 2.55;
             vec2 o = p.xz - vec2(-12., 8.2) - vec2(sin(p.y * 2.6 + time), cos(p.y * 2.1 + time * .8)) * .13 * h;
-            float den = smoothstep(.1 + h * .42, 0., length(o)) * smoothstep(1., .35, h) * smoothstep(0., .06, h) * smoothstep(.33, .72, texture(tCloud, vec3(p.x, p.y - time * .42, p.z) * vec3(.75, .5, .75)).r + .12) * 3.2;
+            float den = smoothstep(.1 + h * .42, 0., length(o)) * smoothstep(1., .35, h) * smoothstep(0., .06, h) * smoothstep(.33, .72, texture(tCloud, vec3(p.x, p.y - time * .42, p.z) * vec3(.75, .5, .75)).r + .12) * 1.1;
             li += tr * den * st * mix(vec3(.95), vec3(.6, .5, .42), night); tr *= exp(-den * st); } }
         gl_FragColor = vec4(li, tr); }`,
     { tDepth: depth, invVP, cam, time, night, sun: val(SUN), tCloud: cloudMap, win: val(WINDOWS) });

@@ -5,6 +5,7 @@ import { CSM } from './vendor/CSM.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { HDRLoader } from './vendor/HDRLoader.js';
 import { People } from './humans.js';
+import { MeshoptDecoder } from './vendor/meshopt_decoder.module.js';
 import { RoomLight, prepareShaders, kelvin } from './light.js';
 
 const MIRROR_Y = 0.055;                     // height of the mirror plane just above the floor
@@ -31,7 +32,7 @@ export const NOISE = /* glsl */`
   float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 7.1; a *= .5; } return s; }`;
 
 export async function loadKit(level) {
-  const tl = new T.TextureLoader(), gl = new GLTFLoader();
+  const tl = new T.TextureLoader(), gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const tex = async (name, repeat, srgb) => {
     const t = await tl.loadAsync(`assets/${name}`);
     t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.setScalar(repeat); t.anisotropy = 16;
@@ -42,7 +43,7 @@ export async function loadKit(level) {
   const [floor, oak, plaster, carpet, cloth, plant, cactus, bust, sky] = await Promise.all([
     set('oak_floor', 1 / 2.4, ['color', 'normal', 'arm']), set('oak', 1 / 1.6, ['color', 'normal', 'arm']), set('plaster', 1 / 2.6, ['normal', 'arm']), set('carpet', 1 / 0.9, ['normal', 'arm', 'color']),
     set('hessian_230', 1.6, ['normal', 'arm']),
-    ...['potted_plant_02', 'potted_plant_04', 'marble_bust_01'].map(i => gl.loadAsync(`assets/${i}/${i}.gltf`)),
+    ...['potted_plant_02', 'potted_plant_04', 'marble_bust_01'].map(i => gl.loadAsync(`assets/${i}.glb`)),
     new HDRLoader().loadAsync('assets/lebombo_1k.hdr'),
   ]);
   const baked = await Promise.all(['day', 'night'].map(n => fetch(`assets/light-${n}.bin`).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(`light-${n}.bin is missing`))))).catch(e => { console.error(e); return null; });
@@ -77,7 +78,8 @@ class Kit {
 
   lit(m) { this.csm.setupMaterial(m); return m; }
 
-  physical(o) { return this.lit(new T.MeshPhysicalMaterial(o)); }
+  // Clear coat is worth its cost only on floor, robots, water and ornaments; everything else uses the standard model.
+  physical(o) { return this.lit(o.clearcoat ? new T.MeshPhysicalMaterial(o) : new T.MeshStandardMaterial(o)); }
 
   convert(old) {
     if (!old.isMeshLambertMaterial || old.userData.kept) return old;
@@ -88,12 +90,12 @@ class Kit {
     switch (old.name) {
       case 'floor': m = this.floor(); break;
       case 'wood':
-        m = this.physical({ color: 0xffd9ae, map: a.floor.color, ...arm(a.floor), clearcoat: 0.55, clearcoatRoughness: 0.18 }); this.screenGlow(m); break;
-      case 'rug': m = this.physical({ color: color.clone().lerp(new T.Color(0x8d8a84), color.r > 0.7 ? 0.08 : 0.3), map: a.carpet.pale ||= this.pale(a.carpet.color), ...arm(a.carpet), normalScale: new T.Vector2(1.6, 1.6), envMapIntensity: 0.4, sheen: 0.4, sheenRoughness: 0.7 }); break;
-      case 'fabric': m = this.physical({ ...c, ...arm(a.cloth), sheen: 0.5, sheenRoughness: 0.6, sheenColor: new T.Color(0xfff2dc) }); break;
+        m = this.physical({ color: 0xffd9ae, map: a.floor.color, ...arm(a.floor), }); this.screenGlow(m); break;
+      case 'rug': m = this.physical({ color: color.clone().lerp(new T.Color(0x8d8a84), color.r > 0.7 ? 0.08 : 0.3), map: a.carpet.pale ||= this.pale(a.carpet.color), ...arm(a.carpet), normalScale: new T.Vector2(1.6, 1.6), envMapIntensity: 0.4 }); break;
+      case 'fabric': m = this.physical({ ...c, ...arm(a.cloth)}); break;
       case 'metal': m = this.physical({ ...c, roughness: 0.25, metalness: 0.9 }); break;
       case 'books': m = this.physical({ ...c, roughness: 0.6 }); break;
-      case 'ink': m = this.physical({ ...c, roughness: 0.38, metalness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.25 }); break;
+      case 'ink': m = this.physical({ ...c, roughness: 0.34, metalness: 0.3 }); break;
       default:
         m = this.physical({ ...c, map: old.map, roughness: old.map ? 0.3 : 0.55, emissive: old.emissive, emissiveIntensity: old.emissiveIntensity,
           transparent: old.transparent, opacity: old.opacity });
@@ -152,11 +154,12 @@ class Kit {
     return m;
   }
 
-  people() { return this.screenGlow(this.physical({ vertexColors: true, roughness: 0.72, sheen: 0.35, sheenRoughness: 0.5 })); }
+  people() { return this.screenGlow(this.physical({ vertexColors: true, roughness: 0.72 })); }
 
   // One material of a scanned person: skin, cloth or hair.
   person(src) {
     if (src.name === 'lanyard') return src;
+    if (src.name === 'far') return this.lit(new T.MeshStandardMaterial({ name: 'far', map: src.map, roughness: 0.8, alphaTest: 0.4, envMapIntensity: 0.5 }));   // whole person, one small texture
     if (src.name === 'glasses') return this.lit(new T.MeshStandardMaterial({ name: 'glasses', color: 0x2a2522, roughness: 0.08, side: T.DoubleSide, transparent: true, opacity: 0.38, envMapIntensity: 1.6 }));
     const hair = src.name === 'opacity', head = src.name === 'head';
     for (const t of [src.map, src.normalMap, src.roughnessMap]) if (t) t.anisotropy = 8;
@@ -281,9 +284,9 @@ class Kit {
     const a = this.assets, seen = new Set();
     const std = m => { if (!seen.has(m)) { seen.add(m); /leaves/.test(m.name) ? this.leaf(m) : this.lit(m); } return m; };
     this.instances(a.plant, plants.map(([x, z, k], i) => [x, 0, z, 2.1 * k, i * 1.9]), std);
-    this.instances(a.cactus, [[-12.45, 0.55, 7.75, 1.7, 0.5], [2.55, 0.75, -5, 1.2, 1], [-1.45, 0.75, -1.6, 1.2, 2]], std);
+    this.instances(a.cactus, [[-12.45, 0.42, 7.75, 1.7, 0.5], [2.55, 0.75, -5, 1.2, 1], [-1.45, 0.75, -1.6, 1.2, 2]], std);
 
-    const plinth = new T.Mesh(new T.BoxGeometry(0.75, 0.95, 0.75), this.physical({ color: 0xd8d6cf, roughness: 0.4, clearcoat: 0.3 }));
+    const plinth = new T.Mesh(new T.BoxGeometry(0.75, 0.95, 0.75), this.physical({ color: 0xd8d6cf, roughness: 0.4 }));
     plinth.position.set(9.3, 0.475, 5); plinth.castShadow = plinth.receiveShadow = true; this.scene.add(plinth);
     this.instances(a.bust, [[9.3, 0.95, 5, 2.3, 0.3]], std);
     nav.block(9.3, 5, 0.75, 0.75);
@@ -299,10 +302,10 @@ class Kit {
     }
     add(new T.BoxGeometry(w, 0.05, d), this.physical({ color: 0x2a4644, roughness: 0.9 }), x, 0.045, z);
     // pebbles scattered by a formula, drawn as one instanced mesh
-    const n = this.cinema ? 520 : 260, g = new T.SphereGeometry(0.075, 14, 10), p = g.attributes.position, v = new T.Vector3();
+    const n = this.cinema ? 520 : 260, g = new T.SphereGeometry(0.075, 9, 6), p = g.attributes.position, v = new T.Vector3();
     for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); v.multiplyScalar(1 + 0.18 * Math.sin(v.x * 60 + 1) * Math.cos(v.z * 50)); p.setXYZ(i, v.x, v.y * 0.6, v.z); }
     g.computeVertexNormals();
-    const peb = new T.InstancedMesh(g, this.physical({ roughness: 0.45, clearcoat: 0.6 }), n), m = new T.Matrix4(), c = new T.Color(), e = new T.Euler(), q = new T.Quaternion();
+    const peb = new T.InstancedMesh(g, this.physical({ roughness: 0.35 }), n), m = new T.Matrix4(), c = new T.Color(), e = new T.Euler(), q = new T.Quaternion();
     let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < n; i++) {
       const k = 0.6 + rnd() * 1.1;
@@ -417,9 +420,9 @@ class Kit {
     const far = Math.ceil((dist + 26) / 6) * 6;
     if (far !== this.csm.maxFar || this.aspect !== this.camera.aspect) { this.aspect = this.camera.aspect; this.csm.maxFar = far; this.csm.updateFrustums(); }
     this.camera.updateMatrixWorld();
-    if (moving || this.frameNo % 3 === 1) { this.csm.update(); this.renderer.shadowMap.needsUpdate = true; }
+    if (moving || this.frameNo % 4 === 1) { this.csm.update(); this.renderer.shadowMap.needsUpdate = true; }
     this.sunView.value.copy(SUN).negate().transformDirection(this.camera.matrixWorldInverse);
     this.stepWater(calm);
-    if (this.cinema) { this.drawProbe(); if (moving || this.frameNo % 2) this.drawMirror(size.x, size.y); }
+    if (this.cinema) { this.drawProbe(); if (moving || this.frameNo % 3 === 0) this.drawMirror(size.x * 0.8, size.y * 0.8); }
   }
 }

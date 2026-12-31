@@ -6,7 +6,7 @@ import { ParametricGeometry } from './vendor/ParametricGeometry.js';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
 const PI = Math.PI, MAX_DESKS = 16;
-const bevel = (w, h, d, r = 0.008, s = 3) => new RoundedBoxGeometry(w, h, d, s, Math.min(r, w / 2.02, h / 2.02, d / 2.02));
+const bevel = (w, h, d, r = 0.008, s = 2) => new RoundedBoxGeometry(w, h, d, s, Math.min(r, w / 2.02, h / 2.02, d / 2.02));
 const at = (g, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => g.applyMatrix4(new T.Matrix4().compose(new T.Vector3(x, y, z), new T.Quaternion().setFromEuler(new T.Euler(rx, ry, rz)), new T.Vector3(1, 1, 1)));
 const cyl = (a, b, h, n = 24) => new T.CylinderGeometry(a, b, h, n);
 const tube = (pts, r = 0.003, n = 24) => new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p => new T.Vector3(...p))), n, r, 6);
@@ -32,15 +32,15 @@ export class Interior {
     this.kit = kit; this.scene = scene; const a = kit.assets, P = o => kit.physical(o), world = m => { m.userData.world = true; return m; };
     const scan = (s, n = 1) => ({ map: s.color, normalMap: s.normal, roughnessMap: s.arm, aoMap: s.arm, roughness: 1, normalScale: new T.Vector2(n, n) });
     const M = this.m = {
-      oak: kit.screenGlow(world(P({ ...scan(a.oak, 0.7), color: 0xf3e6d2, roughness: 0.72, clearcoat: 0.25, clearcoatRoughness: 0.35 }))),
+      oak: kit.screenGlow(world(P({ ...scan(a.oak, 0.7), color: 0xf3e6d2, roughness: 0.72}))),
       steel: P({ color: 0x1b1d1f, roughness: 0.42, metalness: 0.75 }),
-      brushed: P({ color: 0xb9bcbd, roughness: 0.32, metalness: 1, anisotropy: 0.6 }),
-      fabric: world(P({ normalMap: a.carpet.normal, roughness: 0.95, color: 0xcfc8bb, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new T.Color(0xfff4e4), normalScale: new T.Vector2(0.7, 0.7) })),
-      seat: world(P({ normalMap: a.carpet.normal, roughness: 0.9, color: 0x3b4146, sheen: 0.4, normalScale: new T.Vector2(0.5, 0.5) })),
+      brushed: P({ color: 0xb9bcbd, roughness: 0.32, metalness: 1 }),
+      fabric: world(P({ normalMap: a.carpet.normal, roughness: 0.95, color: 0xcfc8bb, normalScale: new T.Vector2(0.7, 0.7) })),
+      seat: world(P({ normalMap: a.carpet.normal, roughness: 0.9, color: 0x3b4146, normalScale: new T.Vector2(0.5, 0.5) })),
       mesh: P({ color: 0x24282b, roughness: 0.8, side: T.DoubleSide, transparent: true, opacity: 0.9 }),
       plastic: P({ color: 0x202224, roughness: 0.5 }),
       small: P({ vertexColors: true, roughness: 0.48 }),
-      cloth: P({ vertexColors: true, roughness: 0.92, sheen: 0.5, normalMap: a.carpet.normal }),
+      cloth: P({ vertexColors: true, roughness: 0.92, normalMap: a.carpet.normal }),
       plaster: world(P({ normalMap: a.plaster.normal, roughnessMap: a.plaster.arm, aoMap: a.plaster.arm, color: 0xe9e4da, roughness: 0.95, normalScale: new T.Vector2(0.55, 0.55) })),
       accent: world(P({ normalMap: a.plaster.normal, roughnessMap: a.plaster.arm, aoMap: a.plaster.arm, color: 0x52696a, roughness: 0.92, normalScale: new T.Vector2(0.6, 0.6) })),
       trim: P({ color: 0xf1eee8, roughness: 0.4 }),
@@ -107,9 +107,9 @@ export class Interior {
     c.add(M.brushed, at(cyl(0.024, 0.024, 0.3), 0, 0.23, 0)).add(M.plastic, at(cyl(0.04, 0.05, 0.12), 0, 0.14, 0)).add(M.plastic, at(bevel(0.3, 0.04, 0.24, 0.015), 0, 0.385, 0));
     c.add(M.seat, at(bevel(0.5, 0.085, 0.5, 0.04, 6), 0, 0.438, 0));
     const curve = (u, v, o) => { const s = (u - 0.5) * 2, h = v; o.set(0.25 + h * h * 0.09 - s * s * 0.055 - Math.sin(h * PI) * 0.028, 0.56 + h * 0.55, s * (0.235 - h * h * 0.035)); };
-    c.add(M.mesh, new ParametricGeometry(curve, 20, 20));
+    c.add(M.mesh, new ParametricGeometry(curve, 10, 12));
     const rim = []; for (let i = 0; i <= 40; i++) { const t = i / 40 * 4, o = new T.Vector3(), k = Math.min(3, Math.floor(t)), f = t - k; [() => curve(f, 0, o), () => curve(1, f, o), () => curve(1 - f, 1, o), () => curve(0, 1 - f, o)][k](); rim.push(o.toArray()); }
-    c.add(M.plastic, tube(rim, 0.011, 80)).add(M.plastic, tube([[0.05, 0.38, 0], [0.24, 0.42, 0], [0.265, 0.6, 0], [0.255, 0.8, 0]], 0.017, 20));
+    c.add(M.plastic, tube(rim, 0.011, 44)).add(M.plastic, tube([[0.05, 0.38, 0], [0.24, 0.42, 0], [0.265, 0.6, 0], [0.255, 0.8, 0]], 0.017, 20));
     for (const z of [-0.29, 0.29]) c.add(M.plastic, tube([[0.02, 0.4, z * 0.8], [0.02, 0.43, z], [0.03, 0.64, z]], 0.013, 16)).add(M.seat, at(bevel(0.25, 0.026, 0.075, 0.012), -0.01, 0.655, z));
     this.deskSets = d.instances(this.scene, MAX_DESKS); this.chairSets = c.instances(this.scene, MAX_DESKS);
   }
@@ -150,11 +150,11 @@ export class Interior {
     for (const s of [-1, 1]) put(M.fabric, at(bevel(0.18, 0.44, 1, 0.07, 5), s * (len / 2 + 0.02), 0.36, 0));
     for (let i = 0; i < n; i++) {
       const cx = -len / 2 + w * (i + 0.5);
-      put(M.fabric, at(bevel(w - 0.025, 0.17, 0.8, 0.055, 6), cx, 0.385, 0.08)); put(M.fabric, at(bevel(w - 0.05, 0.42, 0.18, 0.08, 6), cx, 0.66, -0.27, -0.2));
-      for (const y of [0.315, 0.455]) { const a = w / 2 - 0.035, b = 0.375, o = []; for (let k = 0; k <= 32; k++) { const t = k / 32 * PI * 2, c = Math.cos(t), s = Math.sin(t), e = 0.18; o.push([cx + Math.sign(c) * Math.abs(c) ** e * a, y, 0.08 + Math.sign(s) * Math.abs(s) ** e * b]); } put(M.fabric, tube(o, 0.0055, 96)); }     // piped seams
+      put(M.fabric, at(bevel(w - 0.025, 0.17, 0.8, 0.055, 4), cx, 0.385, 0.08)); put(M.fabric, at(bevel(w - 0.05, 0.42, 0.18, 0.08, 4), cx, 0.66, -0.27, -0.2));
+      for (const y of [0.315, 0.455]) { const a = w / 2 - 0.035, b = 0.375, o = []; for (let k = 0; k <= 32; k++) { const t = k / 32 * PI * 2, c = Math.cos(t), s = Math.sin(t), e = 0.18; o.push([cx + Math.sign(c) * Math.abs(c) ** e * a, y, 0.08 + Math.sign(s) * Math.abs(s) ** e * b]); } put(M.fabric, tube(o, 0.0055, 44)); }     // piped seams
     }
     for (const [cx, color] of [[-len / 2 + 0.32, 0x9a5b45], [len / 2 - 0.32, 0x4f6a6c], [len / 2 - 0.62, 0xc9a262]]) {
-      const g = new T.SphereGeometry(1, 28, 20), q = g.attributes.position; for (let i = 0; i < q.count; i++) { const f = v => Math.sign(v) * Math.abs(v) ** 0.45; q.setXYZ(i, f(q.getX(i)) * 0.21, f(q.getY(i)) * 0.21, q.getZ(i) * 0.085 * (1 - 0.5 * Math.max(Math.abs(q.getX(i)), Math.abs(q.getY(i))) ** 4)); }
+      const g = new T.SphereGeometry(1, 20, 14), q = g.attributes.position; for (let i = 0; i < q.count; i++) { const f = v => Math.sign(v) * Math.abs(v) ** 0.45; q.setXYZ(i, f(q.getX(i)) * 0.21, f(q.getY(i)) * 0.21, q.getZ(i) * 0.085 * (1 - 0.5 * Math.max(Math.abs(q.getX(i)), Math.abs(q.getY(i))) ** 4)); }
       g.computeVertexNormals(); put(M.cloth, at(g, cx, 0.68, -0.11, -0.32, 0, (r() - 0.5) * 0.4), color);
     }
     for (const a of [-1, 1]) for (const b of [-1, 1]) put(M.steel, at(cyl(0.018, 0.014, 0.1, 14), a * (len / 2 - 0.15), 0.05, b * 0.38));
@@ -165,6 +165,7 @@ export class Interior {
     p.add(M.oak, at(new T.CylinderGeometry(0.95, 0.95, 0.04, 72), x, 0.4, z)).add(M.steel, at(new T.TorusGeometry(0.62, 0.014, 10, 60).rotateX(PI / 2), x, 0.03, z));
     for (let i = 0; i < 4; i++) { const a = i / 4 * PI * 2 + 0.5; p.add(M.steel, at(cyl(0.013, 0.013, 0.37, 12), x + Math.cos(a) * 0.62, 0.2, z + Math.sin(a) * 0.62)); }
     for (const [a, b, r, c] of [[0.42, -0.3, 0.4, 0x33505c], [0.44, -0.28, 0.2, 0xe8e2d4]]) p.add(M.small, at(new T.BoxGeometry(0.29, 0.008, 0.21), x + a, 0.424 + (c === 0xe8e2d4 ? 0.008 : 0), z + b, 0, r), c);
+    const L = (a, b) => new T.Vector2(a, b); p.add(M.small, at(new T.LatheGeometry([L(0, 0), L(0.042, 0), L(0.05, 0.008), L(0.052, 0.11), L(0.047, 0.112), L(0.044, 0.014), L(0, 0.012)], 26), x, 0.42, z), 0xf0ede6).add(M.small, at(cyl(0.046, 0.046, 0.002), x, 0.508, z), 0x2a1509);
     p.meshes(this.scene);
   }
 

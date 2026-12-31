@@ -6,9 +6,16 @@ const colors = new Map(), rows = new Map();
 let lost = false, world, agents = [], selected = null, stopDemo = null, live = null, connected = false, told = new Set();
 
 // Graphics level. Changing it reloads the page, because materials are built once.
+// Laptops with built-in graphics start on Real, which keeps movement smooth. Cinema is one click away.
+function builtInGraphics() {
+  try {
+    const g = document.createElement('canvas').getContext('webgl'), i = g.getExtension('WEBGL_debug_renderer_info'), name = i ? g.getParameter(i.UNMASKED_RENDERER_WEBGL) : '';
+    g.getExtension('WEBGL_lose_context')?.loseContext(); return /Intel|UHD|Iris|Radeon\(TM\) Graphics|SwiftShader/i.test(name) && !/Arc/i.test(name);
+  } catch { return true; }
+}
 const LEVELS = ['smooth', 'real', 'cinema'];
 const keep = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
-let level = LEVELS.includes(keep.get('graphics')) ? keep.get('graphics') : innerWidth < 760 ? 'smooth' : 'cinema';
+let level = LEVELS.includes(keep.get('graphics')) ? keep.get('graphics') : innerWidth < 760 ? 'smooth' : builtInGraphics() ? 'real' : 'cinema';
 $('graphics').value = level;
 $('graphics').addEventListener('change', e => { keep.set('graphics', e.target.value); if (stopDemo) sessionStorage.setItem('demo', '1'); location.reload(); });
 

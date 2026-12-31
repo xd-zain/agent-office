@@ -34,12 +34,12 @@ class Cloth {
   }
   poke(point) { for (const [i, v] of this.p.entries()) { const d = Math.hypot(v[1] - point.y, v[2] - point.z); if (d < 0.7) this.old[i][0] -= 0.09 * (1 - d / 0.7); } }
   step(t, wind) {
-    const h = 1 / 60, top = this.nx + 1;
+    const h = 1 / 30, top = this.nx + 1;
     for (let i = top; i < this.p.length; i++) {
       const v = this.p[i], o = this.old[i], gust = wind * (0.55 + 0.45 * Math.sin(t * 1.3 + v[2] * 2 + v[1])) * (0.7 + 0.3 * Math.sin(t * 4.1 + i));
-      for (let a = 0; a < 3; a++) { const n = v[a] + (v[a] - o[a]) * 0.985 + (a === 0 ? gust * 2.4 : a === 1 ? -7 : Math.sin(t * 2 + i) * 0.25) * h * h; o[a] = v[a]; v[a] = n; }
+      for (let a = 0; a < 3; a++) { const n = v[a] + (v[a] - o[a]) * 0.97 + (a === 0 ? gust * 2.4 : a === 1 ? -7 : Math.sin(t * 2 + i) * 0.25) * h * h; o[a] = v[a]; v[a] = n; }
     }
-    for (let k = 0; k < 4; k++) for (const [a, b, len] of this.links) {
+    for (let k = 0; k < 3; k++) for (const [a, b, len] of this.links) {
       const p = this.p[a], q = this.p[b], dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], d = Math.hypot(dx, dy, dz) || 1, f = (d - len) / d, fa = a < top ? 0 : b < top ? 1 : 0.5, fb = b < top ? 0 : a < top ? 1 : 0.5;
       p[0] += dx * f * fa; p[1] += dy * f * fa; p[2] += dz * f * fa; q[0] -= dx * f * fb; q[1] -= dy * f * fb; q[2] -= dz * f * fb;
     }
@@ -69,7 +69,7 @@ export class Extras {
 
     // Parametric sculpture in polished metal. Its number of petals is the number of people at work.
     this.chrome = kit.physical({ color: 0xf2e3c6, roughness: 0.05, metalness: 1, side: T.DoubleSide, envMapIntensity: 1.3 });
-    add(new T.CylinderGeometry(0.42, 0.48, 0.55, 40), kit.physical({ color: 0x23282b, roughness: 0.5, clearcoat: 0.5, bumpMap: bump, bumpScale: 1.5 }), 10.9, 0.275, -4.4); nav.block(10.9, -4.4, 1, 1);
+    add(new T.CylinderGeometry(0.42, 0.48, 0.55, 40), kit.physical({ color: 0x23282b, roughness: 0.5, bumpMap: bump, bumpScale: 1.5 }), 10.9, 0.275, -4.4); nav.block(10.9, -4.4, 1, 1);
     this.art = add(new T.BufferGeometry(), this.chrome, 10.9, 1.3, -4.4);
     kit.shiny?.push(this.chrome); this.sculpt(3);
 
@@ -97,8 +97,8 @@ export class Extras {
     g.fillStyle = '#f4efe0'; g.beginPath(); g.arc(128, 170, 40, 0, 7); g.fill(); g.beginPath(); g.arc(128, 310, 74, Math.PI, 0); g.fill();
     const cloth = kit.assets.cloth, weave = cloth.normal.clone(); weave.repeat.set(5, 9);
     this.cloths = [
-      new Cloth(new T.Vector3(-17.62, 3.25, 3.4), 1.35, 2.35, 12, 18, kit.physical({ map: flag.t, normalMap: weave, roughness: 0.8, side: T.DoubleSide, sheen: 0.5 })),
-      new Cloth(new T.Vector3(-17.7, 3.3, -8.1), 1.7, 3.0, 14, 16, kit.physical({ color: 0xf5efe2, transparent: true, opacity: 0.8, roughness: 0.9, side: T.DoubleSide, sheen: 1 }), 0.62),
+      new Cloth(new T.Vector3(-17.62, 3.25, 3.4), 1.35, 2.35, 12, 18, kit.physical({ map: flag.t, normalMap: weave, roughness: 0.8, side: T.DoubleSide })),
+      new Cloth(new T.Vector3(-17.7, 3.3, -8.1), 1.7, 3.0, 14, 16, kit.physical({ color: 0xf5efe2, transparent: true, opacity: 0.8, roughness: 0.9, side: T.DoubleSide }), 0.62),
     ];
     for (const c of this.cloths) { scene.add(c.mesh); c.mesh.userData.act = h => { c.poke(h.point); }; this.targets.push(c.mesh); }
     add(new T.CylinderGeometry(0.03, 0.03, 1.6, 10), dark, -17.62, 3.26, 3.4).rotation.x = Math.PI / 2;
@@ -125,8 +125,8 @@ export class Extras {
     const src = mesh.material.map.image, w = src.width, h = src.height, px = src.getContext('2d').getImageData(0, 0, w, h).data;
     const make = f => { const t = canvasTexture(w, h), d = t.g.createImageData(w, h); for (let i = 0; i < w * h; i++) { const c = f(px[i * 4 + 1] > 160 && px[i * 4 + 2] < 170, i); d.data.set([...c, 255], i * 4); } t.g.putImageData(d, 0, 0); t.t.colorSpace = T.NoColorSpace; return t.t; };
     const maps = make(land => [land ? 255 : 0, land ? 235 : 45, land ? 0 : 130]);
-    const lights = make((land, i) => land && (i * 7919) % 53 < 2 ? [255, 190, 90] : [0, 0, 0]);
-    mesh.material = this.globeMat = this.kit.physical({ map: mesh.material.map, roughnessMap: maps, metalnessMap: maps, bumpMap: make(land => land ? [200, 200, 200] : [60, 60, 60]), bumpScale: 5, roughness: 1, metalness: 1, emissiveMap: lights, emissive: 0xffffff, emissiveIntensity: 0, clearcoat: 0.4 });
+    const lights = make((land, i) => land && Math.abs(Math.sin(i * 127.1) * 43758.5) % 1 < 0.022 ? [230, 160, 70] : [0, 0, 0]);
+    mesh.material = this.globeMat = this.kit.physical({ map: mesh.material.map, roughnessMap: maps, metalnessMap: maps, bumpMap: make(land => land ? [200, 200, 200] : [60, 60, 60]), bumpScale: 5, roughness: 1, metalness: 1, emissiveMap: lights, emissive: 0xffffff, emissiveIntensity: 0 });
   }
 
   sculpt(n) {
@@ -134,7 +134,7 @@ export class Extras {
     this.art.geometry = new ParametricGeometry((u, v, o) => {
       const a = u * Math.PI * 2, b = v * Math.PI, r = 0.42 + 0.2 * Math.sin(n * a + b * 3) * Math.sin(b);
       o.set(r * Math.sin(b) * Math.cos(a + b * 0.8), Math.cos(b) * 0.72, r * Math.sin(b) * Math.sin(a + b * 0.8));
-    }, 120, 60);
+    }, 72, 36);
   }
 
   // Wind around obstacles as ideal potential flow: a steady stream plus one doublet per round obstacle.
@@ -167,9 +167,10 @@ export class Extras {
     this.kit.wind.value = calm ? 0 : 1 + this.gust * 3;
     if (this.drawn && (calm || !dt)) return;
     this.round = [...this.plants.map(([x, z, k]) => [x, z, 0.45 * k]), ...list.map(w => [w.root.position.x, w.root.position.z, 0.4]), [-14.4, -0.4, 0.8], [10.9, -4.4, 0.5]];
-    this.left = Math.min(this.left + dt, 0.05); if (!this.drawn) this.left = 1;
-    for (; this.left >= 1 / 60; this.left -= 1 / 60) this.cloths.forEach(c => c.step(this.clock, 1 + this.gust * 3));
-    this.cloths.forEach(c => c.draw());
+    this.left = Math.min(this.left + dt, 0.07); if (!this.drawn) this.left = 1;
+    let moved = false;
+    for (; this.left >= 1 / 30; this.left -= 1 / 30) { moved = true; this.cloths.forEach(c => c.step(this.clock, 1 + this.gust * 3)); }
+    if (moved) this.cloths.forEach(c => c.draw());
 
     const m = this.m ||= new T.Matrix4(), q = this.q ||= new T.Quaternion(), e = this.e ||= new T.Euler(), v = this.v ||= new T.Vector3(), one = this.one ||= new T.Vector3(1, 1, 1), f = [0, 0];
     this.bits.forEach((b, i) => {

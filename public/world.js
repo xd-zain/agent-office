@@ -10,7 +10,7 @@ const calmQuery = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class World {
   constructor(stage, labels, onPick, kit = null, parts = {}, onSlow = null) {
-    this.kit = kit; this.onSlow = onSlow; this.floorSharp = kit ? 0.5 : 0.75;
+    this.kit = kit; this.onSlow = onSlow; this.floorSharp = kit ? 0.6 : 0.75;
     this.stage = stage; this.labels = labels;
     this.workers = new Map(); this.taken = new Map(); this.first = true; this.time = 0;
     const r = this.renderer = new T.WebGLRenderer({ antialias: !kit && devicePixelRatio < 1.25, powerPreference: kit ? 'high-performance' : 'low-power' });
@@ -38,9 +38,10 @@ export class World {
     this.desks.forEach(d => drawDesk(d, null, 0));
     if (kit) this.extras = new parts.Extras(kit, this.scene, this.nav, this.live, this.camera);
     this.hold = 0; this.kick = 0;
+    if (kit) { this.scene.matrixWorldAutoUpdate = false; this.scene.updateMatrixWorld(true); const moving = new Set([this.live.globe, this.extras.art, this.ring, this.extras.leaves, ...kit.lights, ...kit.lights.map(l => l.target)]); this.scene.traverse(o => { if (!moving.has(o)) o.matrixAutoUpdate = false; }); }
 
     const c = this.controls = new OrbitControls(this.camera, r.domElement);
-    c.enableDamping = !calmQuery.matches; c.maxPolarAngle = 1.32; c.minDistance = kit ? 1.1 : 7; c.maxDistance = 160;
+    c.enableDamping = !calmQuery.matches; c.maxPolarAngle = kit ? 1.64 : 1.32; c.minDistance = kit ? 1.1 : 7; c.maxDistance = 160;
     c.addEventListener('start', () => { this.follow = null; this.goal = null; });
     c.addEventListener('change', () => { this.touched = performance.now(); });
 
@@ -81,9 +82,14 @@ export class World {
     if (!this.kit) return;
     this.setNight(false); this.film.setSize();
     this.kit.csm.update(); this.scene.updateMatrixWorld(true);
+    if (this.kit.cinema) for (const m of this.kit.shiny || []) { m.envMap = this.kit.probeRT.texture; m.needsUpdate = true; }   // so shiny things are built only once
     const cooked = o => { const r = this.renderer, was = r.getRenderTarget(); r.setRenderTarget(this.film.main); const p = r.compileAsync(o, this.camera, this.scene); r.setRenderTarget(was); return p; };
     this.kit.humans.cook = cooked;
-    await cooked(this.scene);
+    await Promise.race([cooked(this.scene), new Promise(done => setTimeout(done, 20000))]);        // never wait forever
+    // draw a first full round of reflections and shadows before showing anything
+    const rest = () => new Promise(done => setTimeout(done, 15));
+    if (this.kit.cinema) for (let i = 0; i < 6; i++) { this.kit.frameNo = i * 5; this.kit.drawProbe(); await rest(); }
+    for (let i = 0; i < 4; i++) { this.frame(0.016); await rest(); }
     this.paused = false;
   }
 
@@ -390,6 +396,7 @@ export class World {
     this.camera.position.y += away;
     if (this.film) {
       this.kit.interior.view(this.camera);
+      this.kit.humans.tick++; this.scene.updateMatrixWorld();                    // once here, not once per pass
       const f = this.film, who = this.workers.get(this.selected);
       f.focus.value = who ? this.camera.position.distanceTo(who.root.position) : 0; f.heat.value += ((busy.terminal ? 1 : 0.3) * (calm ? 0 : 1) - f.heat.value) * Math.min(1, dt * 2);
       this.kit.before(calm ? 0 : dt, this.camera.position.distanceTo(this.controls.target), calm, this.renderer.getDrawingBufferSize(this.size2 ||= new T.Vector2()), performance.now() - (this.touched || 0) < 400);

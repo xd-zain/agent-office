@@ -58,7 +58,7 @@ const geoCache = new Map();
 let fine = false;                           // high-poly edges for the realistic levels
 function rbox(w, h, d, r = 0.05) {
   const k = [w, h, d, r].join();
-  if (!geoCache.has(k)) geoCache.set(k, new RoundedBoxGeometry(w, h, d, fine ? 5 : r > 0.05 ? 2 : 1, Math.min(r, w / 2.01, h / 2.01, d / 2.01)));
+  if (!geoCache.has(k)) geoCache.set(k, new RoundedBoxGeometry(w, h, d, fine ? (r > 0.05 ? 3 : 1) : r > 0.05 ? 2 : 1, Math.min(r, w / 2.01, h / 2.01, d / 2.01)));
   return geoCache.get(k);
 }
 

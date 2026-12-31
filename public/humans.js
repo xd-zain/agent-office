@@ -7,7 +7,7 @@ import { MeshoptDecoder } from './vendor/meshopt_decoder.module.js';
 
 const CAST = ['business_female_01', 'male_02', 'female_05', 'male_12', 'female_14', 'business_male_06', 'female_06', 'male_08', 'female_09',
   'business_male_07', 'female_02', 'male_07', 'business_female_02', 'male_14', 'female_15', 'male_03'];
-const NEAR = 9, MID = 24;                              // metres at which a simpler model takes over
+const NEAR = 6, MID = 15;                              // metres at which a simpler model takes over
 const UP = new T.Vector3(0, 1, 0);
 const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const hitShape = new T.CylinderGeometry(0.42, 0.42, 1.85, 8), unseen = new T.MeshBasicMaterial({ visible: false });
@@ -45,7 +45,7 @@ function reach(upper, lower, end, target, weight) {
 }
 
 export class People {
-  constructor(kit) { this.kit = kit; this.models = new Map(); this.busy = new Map(); this.loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); this.clock = 0; }
+  constructor(kit) { this.kit = kit; this.models = new Map(); this.busy = new Map(); this.loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); this.clock = 0; this.tick = 0; }
 
   async load() {
     const g = await this.loader.loadAsync('assets/people/moves.glb'); this.clips = {};
@@ -77,7 +77,7 @@ export class People {
       if (!o.isMesh) return;
       const k = o.geometry.attributes.color; if (k) { o.geometry.setAttribute('mask', k); o.geometry.deleteAttribute('color'); }   // r: eye, g: bare hand
       if (!made.has(o.material)) made.set(o.material, this.kit.person(o.material));
-      o.material = made.get(o.material); o.castShadow = o.material.name !== 'lanyard'; o.receiveShadow = true;
+      o.material = made.get(o.material); o.castShadow = o.material.name === 'body' || o.material.name === 'head' || o.material.name === 'far'; o.receiveShadow = true;
     });
   }
 
@@ -100,7 +100,11 @@ export class People {
     src.traverse(o => {
       if (/^lod\d$/.test(o.name)) w.lods[+o.name[3]] = twin.get(o);
       if (!o.isSkinnedMesh) return;
-      const k = twin.get(o); if (!skins.has(o.skeleton)) skins.set(o.skeleton, new T.Skeleton(o.skeleton.bones.map(x => twin.get(x)), o.skeleton.boneInverses));
+      const k = twin.get(o); if (!skins.has(o.skeleton)) {
+        // one pose per frame, however many shadow and mirror passes draw it
+        const sk = new T.Skeleton(o.skeleton.bones.map(x => twin.get(x)), o.skeleton.boneInverses), pose = sk.update; sk.update = () => { if (sk.at !== this.tick) { sk.at = this.tick; pose.call(sk); } };
+        skins.set(o.skeleton, sk);
+      }
       k.bind(skins.get(o.skeleton), o.bindMatrix);
       k.boundingSphere = new T.Sphere(new T.Vector3(0, 0.9, 0), 1.25);        // lets the engine skip people who are out of view
       if (k.morphTargetInfluences?.length) w.faces.push(k);

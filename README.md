@@ -2,7 +2,7 @@
 
 A live 3D office that shows what your Claude Code sessions are doing.
 
-![The office at the Cinema level: people at wooden desks on a reflective floor, robots in the library and leaves drifting past a stone bust](docs/demo.png)
+![The office at eye level: people at oak desks under ceiling lights, a bookcase, plants, and a marble bust in front](docs/demo.png)
 
 *Demo mode, with made-up workers.*
 
@@ -41,9 +41,9 @@ Pick a level at the top right. The picture gets softer by itself when the comput
 
 | Level | What you get |
 |---|---|
-| Smooth | The simple look. Best for old computers and battery life |
-| Real | Scanned materials, soft cascaded shadows, water, cloth, leaves, bloom and film colour |
-| Cinema | Everything in Real, plus mirror floors, live reflections, sunbeams, fog, steam, heat haze and motion blur |
+| Smooth | The simple block look. Best for old computers and battery life |
+| Real | Realistic people, motion capture, oak and plaster interior, baked light, soft shadows, city view. The default on built-in graphics |
+| Cinema | Everything in Real, plus mirror floors, live reflections, sunbeams, steam and heat haze. Best with a separate graphics card |
 
 Things to try in Real and Cinema:
 
@@ -51,7 +51,7 @@ Things to try in Real and Cinema:
 - Watch the metal sculpture: it has one petal for each person at work (2 to 9).
 - Watch the pond: each new step an agent takes drops a pebble in.
 
-If your system asks for reduced motion, camera shake, motion blur, wind and hit stop are off.
+If your system asks for reduced motion, camera shake, wind and idle movement are off.
 
 ## Privacy
 
@@ -65,6 +65,7 @@ full web addresses are not sent to the page, because they can contain passwords.
   converted to compact GLB files with an added lanyard.
 - 3D engine: [three.js](https://threejs.org) (MIT licence, in `public/vendor`).
 - Scanned textures, plants, bust and sky light: [Poly Haven](https://polyhaven.com) (CC0, in `public/assets`):
-  Wood Floor, Red Brick, Hessian 230, Potted Plant 02, Potted Plant 04, Marble Bust 01, Lebombo.
+  Laminate Floor 02, Oak Veneer 01, Painted Plaster Wall, Dirty Carpet, Hessian 230, Potted Plant 02, Potted Plant 04,
+  Marble Bust 01, Lebombo. The city, furniture and desk items are made in code.
 
 MIT licence, see `LICENSE`.
